@@ -27,6 +27,7 @@ import {
   Trash2,
   UserCircle2,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -40,6 +41,7 @@ import {
 import {
   DEFAULT_CATEGORIES,
   FIELD_LIMITS,
+  getDebtRemainingAmount,
   getNetSaleAmount,
   getSaleCostAmount,
   getSaleNetProfit,
@@ -48,6 +50,9 @@ import {
   type BarcodeScanResult,
   type CategoryItem,
   type CheckoutCartItem,
+  type DebtDirection,
+  type DebtRecord,
+  type DebtTransaction,
   type PaymentMethod,
   type Product,
   type ReceiptData,
@@ -61,6 +66,7 @@ import {
 import type { AppTheme } from '../utils/theme';
 import { AuthorizedUsersPanel } from './AuthorizedUsersPanel';
 import { CategoryValueChart } from './CategoryValueChart';
+import { DebtsModule, type DebtFormPayload } from './DebtsModule';
 import { PosWorkspace } from './PosWorkspace';
 import { ProductThumb } from './ProductThumb';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -77,6 +83,7 @@ interface InventoryDashboardProps {
   products: Product[];
   customCategories: CategoryItem[];
   sales: SaleRecord[];
+  debts: DebtRecord[];
   authorizedUsers: AuthorizedUser[];
   receiptSettings: ReceiptSettings;
   screenLockSettings: ScreenLockSettings;
@@ -112,6 +119,22 @@ interface InventoryDashboardProps {
   onSaveScreenLockSettings: (next: ScreenLockSettings) => Promise<void>;
   onReprintSale: (sale: SaleRecord) => void;
   onRequestDeleteSale: (sale: SaleRecord) => void;
+  onCreateDebt: (payload: DebtFormPayload) => Promise<void>;
+  onUpdateDebt: (
+    debtId: string,
+    payload: Omit<DebtFormPayload, 'direction'>
+  ) => Promise<void>;
+  onRecordDebtTransaction: (
+    debt: DebtRecord,
+    type: 'payment' | 'charge',
+    amount: number,
+    note?: string
+  ) => Promise<void>;
+  onRequestDeleteDebt: (debt: DebtRecord) => void;
+  onSubscribeDebtHistory: (
+    debtId: string,
+    onUpdate: (items: DebtTransaction[]) => void
+  ) => () => void;
   onAddAuthorizedUser: (email: string, label?: string) => Promise<void>;
   onRequestDeleteAuthorizedUser: (authUser: AuthorizedUser) => void;
 }
@@ -202,6 +225,7 @@ export function InventoryDashboard({
   products,
   customCategories,
   sales,
+  debts,
   authorizedUsers,
   receiptSettings,
   screenLockSettings,
@@ -230,6 +254,11 @@ export function InventoryDashboard({
   onSaveScreenLockSettings,
   onReprintSale,
   onRequestDeleteSale,
+  onCreateDebt,
+  onUpdateDebt,
+  onRecordDebtTransaction,
+  onRequestDeleteDebt,
+  onSubscribeDebtHistory,
   onAddAuthorizedUser,
   onRequestDeleteAuthorizedUser,
 }: InventoryDashboardProps) {
@@ -241,6 +270,8 @@ export function InventoryDashboard({
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [warehouseOpen, setWarehouseOpen] = useState<boolean>(false);
   const [reportsOpen, setReportsOpen] = useState<boolean>(false);
+  const [debtsOpen, setDebtsOpen] = useState<boolean>(false);
+  const [debtDirection, setDebtDirection] = useState<DebtDirection>('receivable');
   const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
   const [newCategoryInput, setNewCategoryInput] = useState<string>('');
   const [addingCategory, setAddingCategory] = useState<boolean>(false);
@@ -394,6 +425,21 @@ export function InventoryDashboard({
     })[0];
   }, [sales]);
 
+  const debtCounts = useMemo(() => {
+    let openReceivables = 0;
+    let openPayables = 0;
+    for (const d of debts) {
+      if (getDebtRemainingAmount(d) > 0) {
+        if (d.direction === 'receivable') {
+          openReceivables += 1;
+        } else {
+          openPayables += 1;
+        }
+      }
+    }
+    return { openReceivables, openPayables };
+  }, [debts]);
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
@@ -470,6 +516,9 @@ export function InventoryDashboard({
     if (view === 'sales') {
       setReportsOpen(true);
     }
+    if (view === 'debts') {
+      setDebtsOpen(true);
+    }
     setMobileMenuOpen(false);
   };
 
@@ -522,6 +571,15 @@ export function InventoryDashboard({
           subtitle: 'Günlük satış siyahısı, maya dəyəri və xalis gəlir hesablaması',
           Icon: BarChart3,
         };
+      case 'debts':
+        return {
+          title:
+            debtDirection === 'receivable'
+              ? 'Borclular (Alacaqlar)'
+              : 'Şirkətlərə Borcum',
+          subtitle: 'Müştəri borcları (alacaqlar) və şirkətlərə olan ödəniş öhdəlikləri',
+          Icon: Wallet,
+        };
       case 'users':
         return {
           title: 'İstifadəçilər',
@@ -535,7 +593,7 @@ export function InventoryDashboard({
           Icon: Settings,
         };
     }
-  }, [activeView, selectedCategory]);
+  }, [activeView, selectedCategory, debtDirection]);
 
   const HeaderIcon = headerMeta.Icon;
 
@@ -742,6 +800,73 @@ export function InventoryDashboard({
                 <span className="truncate">Günlük Satışlar</span>
                 <span className="font-mono tabular-nums opacity-80">
                   {sales.length}
+                </span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Expandable Borc Dəftəri Group */}
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setDebtsOpen((prev) => !prev);
+              if (activeView !== 'debts') {
+                handleNavSelect('debts');
+              }
+            }}
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+              activeView === 'debts'
+                ? 'bg-[#1D72F3] text-white shadow-sm'
+                : 'text-slate-200 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <span className="flex items-center gap-3 truncate">
+              <Wallet className="w-4 h-4 shrink-0" />
+              <span className="truncate">Borc Dəftəri</span>
+            </span>
+            {debtsOpen ? (
+              <ChevronDown className="w-4 h-4 opacity-80 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 opacity-80 shrink-0" />
+            )}
+          </button>
+
+          {debtsOpen ? (
+            <div className="mt-1 ml-4 pl-3 border-l border-white/15 space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDebtDirection('receivable');
+                  handleNavSelect('debts');
+                }}
+                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  activeView === 'debts' && debtDirection === 'receivable'
+                    ? 'bg-white/15 text-white'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Borclular</span>
+                <span className="font-mono tabular-nums opacity-80">
+                  {debtCounts.openReceivables}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDebtDirection('payable');
+                  handleNavSelect('debts');
+                }}
+                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  activeView === 'debts' && debtDirection === 'payable'
+                    ? 'bg-white/15 text-white'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Şirkətlərə Borcum</span>
+                <span className="font-mono tabular-nums opacity-80">
+                  {debtCounts.openPayables}
                 </span>
               </button>
             </div>
@@ -1015,6 +1140,18 @@ export function InventoryDashboard({
               onRequestReturnSale={(sale) => onOpenReturnModal(sale)}
               onRequestDeleteSale={onRequestDeleteSale}
             />
+          ) : activeView === 'debts' ? (
+            <DebtsModule
+              debts={debts}
+              loading={loading}
+              activeDirection={debtDirection}
+              onChangeDirection={setDebtDirection}
+              onCreateDebt={onCreateDebt}
+              onUpdateDebt={onUpdateDebt}
+              onRecordDebtTransaction={onRecordDebtTransaction}
+              onRequestDeleteDebt={onRequestDeleteDebt}
+              onSubscribeDebtHistory={onSubscribeDebtHistory}
+            />
           ) : activeView === 'categories' ? (
             <section className="space-y-6">
               <div className="bg-white dark:bg-[#131C31] border border-slate-200/90 dark:border-slate-800 rounded-xl p-5 shadow-xs">
@@ -1123,6 +1260,14 @@ export function InventoryDashboard({
                   >
                     <Package className="w-4 h-4" />
                     <span>Anbar siyahısı</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavSelect('debts')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                  >
+                    <Wallet className="w-4 h-4" />
+                    <span>Borc Dəftəri</span>
                   </button>
                 </div>
               </div>

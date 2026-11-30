@@ -5,6 +5,7 @@ import {
   deleteField,
   doc,
   getDocFromCache,
+  getDocs,
   onSnapshot,
   query,
   runTransaction,
@@ -18,6 +19,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
+import { type DebtFormPayload } from './components/DebtsModule';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GlobalBarcodeListener } from './components/GlobalBarcodeListener';
@@ -47,6 +49,8 @@ import {
   type BarcodeScanResult,
   type CategoryItem,
   type CheckoutCartItem,
+  type DebtRecord,
+  type DebtTransaction,
   type PaymentMethod,
   type Product,
   type ReceiptData,
@@ -151,6 +155,7 @@ function MainApp() {
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const salesRef = useRef<SaleRecord[]>(sales);
   salesRef.current = sales;
+  const [debts, setDebts] = useState<DebtRecord[]>([]);
   const [authorizedUsers, setAuthorizedUsers] = useState<AuthorizedUser[]>([]);
   const [receiptSettings, setReceiptSettings] = useState<ReceiptSettings>(
     DEFAULT_RECEIPT_SETTINGS
@@ -213,6 +218,7 @@ function MainApp() {
   const [deleteTargetProduct, setDeleteTargetProduct] = useState<Product | null>(null);
   const [deleteTargetCategory, setDeleteTargetCategory] = useState<CategoryItem | null>(null);
   const [deleteTargetSale, setDeleteTargetSale] = useState<SaleRecord | null>(null);
+  const [deleteTargetDebt, setDeleteTargetDebt] = useState<DebtRecord | null>(null);
   const [deleteTargetAuthUser, setDeleteTargetAuthUser] = useState<AuthorizedUser | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
 
@@ -328,6 +334,7 @@ function MainApp() {
       setProducts([]);
       setCategories([]);
       setSales([]);
+      setDebts([]);
       setAuthorizedUsers([]);
       setReceiptSettings(DEFAULT_RECEIPT_SETTINGS);
       setScreenLock(DEFAULT_SCREEN_LOCK_SETTINGS);
@@ -542,10 +549,51 @@ function MainApp() {
       );
     }
 
+    const debtsPath = 'debts';
+    const debtsQuery = query(
+      collection(db, debtsPath),
+      where('ownerId', '==', user.uid)
+    );
+    const unsubDebts = onSnapshot(
+      debtsQuery,
+      (snapshot) => {
+        const list: DebtRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            direction: data.direction === 'payable' ? 'payable' : 'receivable',
+            counterpartyName: String(data.counterpartyName || ''),
+            phone:
+              typeof data.phone === 'string' && data.phone ? data.phone : undefined,
+            referenceNo:
+              typeof data.referenceNo === 'string' && data.referenceNo
+                ? data.referenceNo
+                : undefined,
+            totalAmount: typeof data.totalAmount === 'number' ? data.totalAmount : 0,
+            paidAmount: typeof data.paidAmount === 'number' ? data.paidAmount : 0,
+            dueDate:
+              typeof data.dueDate === 'string' && data.dueDate
+                ? data.dueDate
+                : undefined,
+            notes:
+              typeof data.notes === 'string' && data.notes ? data.notes : undefined,
+            ownerId: String(data.ownerId || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        setDebts(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, debtsPath);
+      }
+    );
+
     return () => {
       unsubProducts();
       unsubCategories();
       unsubSales();
+      unsubDebts();
       unsubReceiptSettings();
       if (unsubAuthUsers) unsubAuthUsers();
     };
@@ -1738,6 +1786,249 @@ function MainApp() {
     [user, isAdmin, showNotice]
   );
 
+  const handleCreateDebt = useCallback(
+    async (payload: DebtFormPayload) => {
+      if (!user) return;
+      const totalAmount = Math.round(payload.totalAmount * 100) / 100;
+      if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+        throw new Error('Ümumi borc məbləği 0-dan böyük olmalıdır.');
+      }
+      const paidAmount = Math.min(
+        totalAmount,
+        Math.max(0, Math.round(payload.paidAmount * 100) / 100)
+      );
+      const debtId = makeSafeDocId('debt');
+      const debtRef = doc(db, 'debts', debtId);
+      const docPath = `debts/${debtId}`;
+
+      const debtDoc: Record<string, unknown> = {
+        direction: payload.direction,
+        counterpartyName: payload.counterpartyName.trim().slice(0, 160),
+        totalAmount,
+        paidAmount,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (payload.phone?.trim()) {
+        debtDoc.phone = payload.phone.trim().slice(0, 40);
+      }
+      if (payload.referenceNo?.trim()) {
+        debtDoc.referenceNo = payload.referenceNo.trim().slice(0, 40);
+      }
+      if (payload.dueDate?.trim()) {
+        debtDoc.dueDate = payload.dueDate.trim().slice(0, 10);
+      }
+      if (payload.notes?.trim()) {
+        debtDoc.notes = payload.notes.trim().slice(0, 500);
+      }
+
+      const batch = writeBatch(db);
+      batch.set(debtRef, debtDoc);
+
+      const initTxId = makeSafeDocId('dtx');
+      const initTxDoc: Record<string, unknown> = {
+        debtId,
+        ownerId: user.uid,
+        type: 'initial',
+        amount: totalAmount,
+        createdAt: serverTimestamp(),
+      };
+      if (payload.notes?.trim()) {
+        initTxDoc.note = payload.notes.trim().slice(0, 200);
+      }
+      batch.set(doc(db, 'debts', debtId, 'payments', initTxId), initTxDoc);
+
+      if (paidAmount > 0) {
+        const payTxId = makeSafeDocId('dtx');
+        batch.set(doc(db, 'debts', debtId, 'payments', payTxId), {
+          debtId,
+          ownerId: user.uid,
+          type: 'payment',
+          amount: paidAmount,
+          note: 'İlkin ödəniş',
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      const mode = await runOfflineSafeWrite(
+        () => batch.commit(),
+        OperationType.CREATE,
+        docPath
+      );
+      showNotice(
+        mode === 'offline'
+          ? 'Borc qeydi oflayn əlavə edildi'
+          : payload.direction === 'receivable'
+          ? 'Borclu qeydi əlavə edildi'
+          : 'Şirkət borcu əlavə edildi'
+      );
+    },
+    [user, showNotice]
+  );
+
+  const handleUpdateDebt = useCallback(
+    async (debtId: string, payload: Omit<DebtFormPayload, 'direction'>) => {
+      if (!user) return;
+      const totalAmount = Math.round(payload.totalAmount * 100) / 100;
+      if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+        throw new Error('Ümumi borc məbləği 0-dan böyük olmalıdır.');
+      }
+      const paidAmount = Math.min(
+        totalAmount,
+        Math.max(0, Math.round(payload.paidAmount * 100) / 100)
+      );
+      const docPath = `debts/${debtId}`;
+      const updateData: Record<string, FieldValue | string | number> = {
+        counterpartyName: payload.counterpartyName.trim().slice(0, 160),
+        totalAmount,
+        paidAmount,
+        phone: payload.phone?.trim() ? payload.phone.trim().slice(0, 40) : deleteField(),
+        referenceNo: payload.referenceNo?.trim()
+          ? payload.referenceNo.trim().slice(0, 40)
+          : deleteField(),
+        dueDate: payload.dueDate?.trim()
+          ? payload.dueDate.trim().slice(0, 10)
+          : deleteField(),
+        notes: payload.notes?.trim() ? payload.notes.trim().slice(0, 500) : deleteField(),
+        updatedAt: serverTimestamp(),
+      };
+
+      const mode = await runOfflineSafeWrite(
+        () => updateDoc(doc(db, 'debts', debtId), updateData),
+        OperationType.UPDATE,
+        docPath
+      );
+      showNotice(
+        mode === 'offline'
+          ? 'Borc məlumatı oflayn yeniləndi'
+          : 'Borc məlumatı yeniləndi'
+      );
+    },
+    [user, showNotice]
+  );
+
+  const handleRecordDebtTransaction = useCallback(
+    async (
+      debt: DebtRecord,
+      type: 'payment' | 'charge',
+      amount: number,
+      note?: string
+    ) => {
+      if (!user) return;
+      const cleanAmount = Math.round(amount * 100) / 100;
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+        throw new Error('Məbləğ 0-dan böyük olmalıdır.');
+      }
+
+      const remaining = Math.max(
+        0,
+        Math.round((debt.totalAmount - debt.paidAmount) * 100) / 100
+      );
+      let nextTotal = debt.totalAmount;
+      let nextPaid = debt.paidAmount;
+
+      if (type === 'payment') {
+        if (cleanAmount > remaining) {
+          throw new Error(
+            `Ödəniş qalıq borcdan (${remaining.toFixed(2)} ₼) çox ola bilməz.`
+          );
+        }
+        nextPaid = Math.min(
+          nextTotal,
+          Math.round((debt.paidAmount + cleanAmount) * 100) / 100
+        );
+      } else {
+        nextTotal = Math.round((debt.totalAmount + cleanAmount) * 100) / 100;
+      }
+
+      const debtRef = doc(db, 'debts', debt.id);
+      const txId = makeSafeDocId('dtx');
+      const txRef = doc(db, 'debts', debt.id, 'payments', txId);
+      const txDoc: Record<string, unknown> = {
+        debtId: debt.id,
+        ownerId: user.uid,
+        type,
+        amount: cleanAmount,
+        createdAt: serverTimestamp(),
+      };
+      if (note?.trim()) {
+        txDoc.note = note.trim().slice(0, 200);
+      }
+
+      const batch = writeBatch(db);
+      batch.update(debtRef, {
+        totalAmount: nextTotal,
+        paidAmount: nextPaid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(txRef, txDoc);
+
+      const docPath = `debts/${debt.id}/payments/${txId}`;
+      const mode = await runOfflineSafeWrite(
+        () => batch.commit(),
+        OperationType.WRITE,
+        docPath
+      );
+      showNotice(
+        mode === 'offline'
+          ? type === 'payment'
+            ? 'Ödəniş oflayn qeydə alındı'
+            : 'Borc artımı oflayn qeydə alındı'
+          : type === 'payment'
+          ? `${debt.counterpartyName}: ${cleanAmount.toFixed(2)} ₼ ödəniş qeydə alındı`
+          : `${debt.counterpartyName}: ${cleanAmount.toFixed(2)} ₼ əlavə borc yazıldı`
+      );
+    },
+    [user, showNotice]
+  );
+
+  const handleSubscribeDebtHistory = useCallback(
+    (debtId: string, onUpdate: (items: DebtTransaction[]) => void) => {
+      if (!user) {
+        onUpdate([]);
+        return () => {};
+      }
+      const txPath = `debts/${debtId}/payments`;
+      const txQuery = query(
+        collection(db, 'debts', debtId, 'payments'),
+        where('ownerId', '==', user.uid)
+      );
+      return onSnapshot(
+        txQuery,
+        (snapshot) => {
+          const list: DebtTransaction[] = snapshot.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              debtId: String(data.debtId || debtId),
+              ownerId: String(data.ownerId || ''),
+              type:
+                data.type === 'initial' || data.type === 'charge'
+                  ? data.type
+                  : 'payment',
+              amount: typeof data.amount === 'number' ? data.amount : 0,
+              note:
+                typeof data.note === 'string' && data.note ? data.note : undefined,
+              createdAt: data.createdAt || null,
+            };
+          });
+          list.sort((a, b) => {
+            const aMs = a.createdAt?.toMillis?.() ?? 0;
+            const bMs = b.createdAt?.toMillis?.() ?? 0;
+            if (aMs !== bMs) return bMs - aMs;
+            return b.id.localeCompare(a.id);
+          });
+          onUpdate(list);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, txPath);
+        }
+      );
+    },
+    [user]
+  );
+
   const handleConfirmDelete = async () => {
     setDeleting(true);
     try {
@@ -1772,6 +2063,31 @@ function MainApp() {
         );
         showNotice('Satış qeydi silindi');
         setDeleteTargetSale(null);
+      } else if (deleteTargetDebt) {
+        const debtId = deleteTargetDebt.id;
+        const path = `debts/${debtId}`;
+        await runOfflineSafeWrite(
+          async () => {
+            const batch = writeBatch(db);
+            if (user) {
+              const txSnap = await getDocs(
+                query(
+                  collection(db, 'debts', debtId, 'payments'),
+                  where('ownerId', '==', user.uid)
+                )
+              );
+              for (const txDoc of txSnap.docs) {
+                batch.delete(txDoc.ref);
+              }
+            }
+            batch.delete(doc(db, 'debts', debtId));
+            await batch.commit();
+          },
+          OperationType.DELETE,
+          path
+        );
+        showNotice('Borc qeydi silindi');
+        setDeleteTargetDebt(null);
       } else if (deleteTargetAuthUser) {
         const path = `authorized_users/${deleteTargetAuthUser.id}`;
         try {
@@ -1851,6 +2167,7 @@ function MainApp() {
       deleteTargetProduct ||
       deleteTargetCategory ||
       deleteTargetSale ||
+      deleteTargetDebt ||
       deleteTargetAuthUser
   );
 
@@ -1888,6 +2205,7 @@ function MainApp() {
           deleteTargetProduct ||
           deleteTargetCategory ||
           deleteTargetSale ||
+          deleteTargetDebt ||
           deleteTargetAuthUser
       );
       if (!anyBlockingModalOpen) {
@@ -1915,6 +2233,7 @@ function MainApp() {
       deleteTargetProduct,
       deleteTargetCategory,
       deleteTargetSale,
+      deleteTargetDebt,
       deleteTargetAuthUser,
       handleBarcodeDetected,
     ]
@@ -1966,6 +2285,7 @@ function MainApp() {
         products={products}
         customCategories={categories}
         sales={sales}
+        debts={debts}
         authorizedUsers={authorizedUsers}
         receiptSettings={receiptSettings}
         screenLockSettings={screenLock}
@@ -2022,6 +2342,11 @@ function MainApp() {
         onSaveScreenLockSettings={(next) => handleSaveScreenLockSettings(next)}
         onReprintSale={handleReprintSale}
         onRequestDeleteSale={(sale) => setDeleteTargetSale(sale)}
+        onCreateDebt={handleCreateDebt}
+        onUpdateDebt={handleUpdateDebt}
+        onRecordDebtTransaction={handleRecordDebtTransaction}
+        onRequestDeleteDebt={(debt) => setDeleteTargetDebt(debt)}
+        onSubscribeDebtHistory={handleSubscribeDebtHistory}
         onAddAuthorizedUser={handleAddAuthorizedUser}
         onRequestDeleteAuthorizedUser={(authUser) => setDeleteTargetAuthUser(authUser)}
       />
@@ -2143,6 +2468,7 @@ function MainApp() {
           deleteTargetProduct ||
             deleteTargetCategory ||
             deleteTargetSale ||
+            deleteTargetDebt ||
             deleteTargetAuthUser
         )}
         title={
@@ -2150,6 +2476,8 @@ function MainApp() {
             ? `"${deleteTargetProduct.name}" silinsin?`
             : deleteTargetSale
             ? `"${deleteTargetSale.productName}" satış qeydi silinsin?`
+            : deleteTargetDebt
+            ? `"${deleteTargetDebt.counterpartyName}" borc qeydi silinsin?`
             : deleteTargetAuthUser
             ? `"${deleteTargetAuthUser.email}" giriş icazəsi ləğv edilsin?`
             : `"${deleteTargetCategory?.name}" kateqoriyası silinsin?`
@@ -2159,6 +2487,8 @@ function MainApp() {
             ? 'Bu məhsulu sildikdən sonra bərpa etmək mümkün olmayacaq. Silmədiyiniz müddətcə bütün məlumatlar sistemdə daimi saxlanılır.'
             : deleteTargetSale
             ? 'Bu satış qeydi satış hesabatından silinəcək (anbar stok miqdarına təsir etmir).'
+            : deleteTargetDebt
+            ? 'Bu borc qeydi və bütün əlaqəli ödəniş tarixçəsi silinəcək.'
             : deleteTargetAuthUser
             ? 'Bu hesab artıq mağaza sisteminə daxil ola bilməyəcək. İstədiyiniz vaxt yenidən əlavə edə bilərsiniz.'
             : 'Bu kateqoriya siyahıdan silinəcək. Bu kateqoriyaya aid mövcud məhsullar silinməyəcək.'
@@ -2168,6 +2498,7 @@ function MainApp() {
           setDeleteTargetProduct(null);
           setDeleteTargetCategory(null);
           setDeleteTargetSale(null);
+          setDeleteTargetDebt(null);
           setDeleteTargetAuthUser(null);
         }}
         onConfirm={handleConfirmDelete}

@@ -168,6 +168,23 @@ export function ProductDrawer({
     );
   }, [existingProducts, form.barcode, product?.id]);
 
+  const priceOrderError = useMemo(() => {
+    if (form.purchasePrice.trim() === '' || form.salePrice.trim() === '') {
+      return null;
+    }
+    const purchase = parseLocaleNumber(form.purchasePrice);
+    const sale = parseLocaleNumber(form.salePrice);
+    if (Number.isNaN(purchase) || Number.isNaN(sale) || purchase < 0 || sale < 0) {
+      return null;
+    }
+    const roundedPurchase = Math.round(purchase * 100) / 100;
+    const roundedSale = Math.round(sale * 100) / 100;
+    if (roundedPurchase > roundedSale) {
+      return `Alış qiyməti (${roundedPurchase.toFixed(2)} ₼) satış qiymətindən (${roundedSale.toFixed(2)} ₼) çox ola bilməz!`;
+    }
+    return null;
+  }, [form.purchasePrice, form.salePrice]);
+
   // Automatic cloud save when editing an existing product
   useEffect(() => {
     if (!isOpen || mode !== 'edit' || !product) return;
@@ -224,6 +241,11 @@ export function ProductDrawer({
         barcodeFormat: 'INTERNAL_EAN13',
       };
       setForm(effectiveForm);
+    }
+
+    if (priceOrderError) {
+      setError(priceOrderError);
+      return;
     }
 
     const validation = validateAndSanitizeProduct(effectiveForm);
@@ -638,52 +660,79 @@ export function ProductDrawer({
           </div>
 
           {/* Pricing & Shelf */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="product-purchase-price" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
-                Alış qiyməti (₼)
-              </label>
-              <input
-                id="product-purchase-price"
-                type="text"
-                inputMode="decimal"
-                value={form.purchasePrice}
-                onChange={(e) => setForm((prev) => ({ ...prev, purchasePrice: e.target.value }))}
-                placeholder="0.00"
-                className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="product-purchase-price" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
+                  Alış qiyməti (₼)
+                </label>
+                <input
+                  id="product-purchase-price"
+                  type="text"
+                  inputMode="decimal"
+                  value={form.purchasePrice}
+                  onChange={(e) => {
+                    setError(null);
+                    setForm((prev) => ({ ...prev, purchasePrice: e.target.value }));
+                  }}
+                  placeholder="0.00"
+                  aria-invalid={Boolean(priceOrderError)}
+                  className={`w-full px-3 py-2.5 bg-white dark:bg-slate-900 border rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ${
+                    priceOrderError
+                      ? 'border-red-500 dark:border-red-500 focus:ring-red-500'
+                      : 'border-slate-300 dark:border-slate-700 focus:ring-blue-600'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="product-sale-price" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
+                  Satış qiyməti (₼) *
+                </label>
+                <input
+                  id="product-sale-price"
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  value={form.salePrice}
+                  onChange={(e) => {
+                    setError(null);
+                    setForm((prev) => ({ ...prev, salePrice: e.target.value }));
+                  }}
+                  placeholder="0.00"
+                  aria-invalid={Boolean(priceOrderError)}
+                  className={`w-full px-3 py-2.5 bg-white dark:bg-slate-900 border rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ${
+                    priceOrderError
+                      ? 'border-red-500 dark:border-red-500 focus:ring-red-500'
+                      : 'border-slate-300 dark:border-slate-700 focus:ring-blue-600'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="product-shelf" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
+                  Rəf / Yer
+                </label>
+                <input
+                  id="product-shelf"
+                  type="text"
+                  maxLength={FIELD_LIMITS.SHELF_MAX}
+                  value={form.shelfLocation}
+                  onChange={(e) => setForm((prev) => ({ ...prev, shelfLocation: e.target.value }))}
+                  placeholder="Məs: Rəf B-2"
+                  className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
             </div>
 
-            <div>
-              <label htmlFor="product-sale-price" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
-                Satış qiyməti (₼) *
-              </label>
-              <input
-                id="product-sale-price"
-                type="text"
-                inputMode="decimal"
-                required
-                value={form.salePrice}
-                onChange={(e) => setForm((prev) => ({ ...prev, salePrice: e.target.value }))}
-                placeholder="0.00"
-                className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="product-shelf" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
-                Rəf / Yer
-              </label>
-              <input
-                id="product-shelf"
-                type="text"
-                maxLength={FIELD_LIMITS.SHELF_MAX}
-                value={form.shelfLocation}
-                onChange={(e) => setForm((prev) => ({ ...prev, shelfLocation: e.target.value }))}
-                placeholder="Məs: Rəf B-2"
-                className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
+            {priceOrderError ? (
+              <p
+                role="alert"
+                className="text-xs font-medium text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg px-3 py-2"
+              >
+                {priceOrderError}
+              </p>
+            ) : null}
           </div>
 
           {/* Notes */}
@@ -727,8 +776,8 @@ export function ProductDrawer({
               </button>
               <button
                 type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 rounded-lg whitespace-nowrap cursor-pointer"
+                disabled={saving || Boolean(priceOrderError)}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg whitespace-nowrap cursor-pointer"
               >
                 <Check className="w-4 h-4" />
                 <span>

@@ -47,7 +47,7 @@
         },
         "purchasePrice": {
           "type": "number",
-          "description": "Optional purchase price in AZN (non-negative)."
+          "description": "Optional purchase price in AZN (non-negative and must be <= salePrice)."
         },
         "salePrice": {
           "type": "number",
@@ -82,6 +82,11 @@
             "glue_tape",
             "scissors_stapler",
             "paint_brush",
+            "office_supplies",
+            "toy",
+            "bag",
+            "book",
+            "battery",
             "stationery_default"
           ],
           "description": "Optional stationery icon identifier displayed alongside the product."
@@ -451,6 +456,124 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "Debt": {
+      "title": "Debt",
+      "description": "Customer receivable (borclu) or supplier/company payable (şirkətə borc) ledger record.",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "type": "string",
+          "enum": ["receivable", "payable"],
+          "description": "Debt direction: 'receivable' (owed to store) or 'payable' (store owes company)."
+        },
+        "counterpartyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Customer or supplier company name."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional contact phone number."
+        },
+        "referenceNo": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional invoice, receipt, or contract reference number."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total cumulative debt amount in AZN (strictly positive)."
+        },
+        "paidAmount": {
+          "type": "number",
+          "description": "Cumulative paid amount in AZN (0 <= paidAmount <= totalAmount)."
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+          "description": "Optional due date in YYYY-MM-DD format."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional notes for this debt record."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the store owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "direction",
+        "counterpartyName",
+        "totalAmount",
+        "paidAmount",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DebtTransaction": {
+      "title": "DebtTransaction",
+      "description": "Immutable ledger entry recording initial balance, additional charge, or payment against a Debt record.",
+      "type": "object",
+      "properties": {
+        "debtId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent debt document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the store owner."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["initial", "charge", "payment"],
+          "description": "Entry type: 'initial', 'charge' (increase debt), or 'payment' (repay debt)."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Transaction amount in AZN (strictly positive)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional payment or charge note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "debtId",
+        "ownerId",
+        "type",
+        "amount",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -471,6 +594,18 @@
         "$ref": "#/entities/Sale"
       },
       "description": "Completed sales records isolated per authorized user via ownerId."
+    },
+    "/debts/{debtId}": {
+      "schema": {
+        "$ref": "#/entities/Debt"
+      },
+      "description": "Customer receivables and supplier/company payables isolated per authorized user via ownerId."
+    },
+    "/debts/{debtId}/payments/{paymentId}": {
+      "schema": {
+        "$ref": "#/entities/DebtTransaction"
+      },
+      "description": "Immutable payment and charge ledger entries for a parent debt record."
     },
     "/authorized_users/{emailId}": {
       "schema": {

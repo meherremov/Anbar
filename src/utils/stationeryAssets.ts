@@ -1,8 +1,12 @@
+import bagImg from '../assets/icons/bag.png';
+import batteryImg from '../assets/icons/battery.png';
+import bookImg from '../assets/icons/book.png';
 import eraserImg from '../assets/icons/eraser.png';
 import folderImg from '../assets/icons/folder.png';
 import glueTapeImg from '../assets/icons/glue_tape.png';
 import markerImg from '../assets/icons/marker.png';
 import notebookImg from '../assets/icons/notebook.png';
+import officeSuppliesImg from '../assets/icons/office_supplies.png';
 import paintBrushImg from '../assets/icons/paint_brush.png';
 import paperImg from '../assets/icons/paper.png';
 import penImg from '../assets/icons/pen.png';
@@ -10,6 +14,7 @@ import pencilImg from '../assets/icons/pencil.png';
 import rulerImg from '../assets/icons/ruler.png';
 import scissorsStaplerImg from '../assets/icons/scissors_stapler.png';
 import stationeryDefaultImg from '../assets/icons/stationery_default.png';
+import toyImg from '../assets/icons/toy.png';
 import { STATIONERY_ICON_IDS, type StationeryIconId } from '../types/inventory';
 
 export interface StationeryAsset {
@@ -36,6 +41,11 @@ const ICON_IMAGE_MAP: Record<StationeryIconId, string> = {
   glue_tape: glueTapeImg,
   scissors_stapler: scissorsStaplerImg,
   paint_brush: paintBrushImg,
+  office_supplies: officeSuppliesImg,
+  toy: toyImg,
+  bag: bagImg,
+  book: bookImg,
+  battery: batteryImg,
   stationery_default: stationeryDefaultImg,
 };
 
@@ -51,6 +61,11 @@ export const STATIONERY_ICON_OPTIONS: StationeryIconOption[] = [
   { id: 'glue_tape', label: 'Yapışqan', src: glueTapeImg },
   { id: 'scissors_stapler', label: 'Qayçı', src: scissorsStaplerImg },
   { id: 'paint_brush', label: 'Boya', src: paintBrushImg },
+  { id: 'office_supplies', label: 'Ofis məhsulları', src: officeSuppliesImg },
+  { id: 'toy', label: 'Oyuncaq', src: toyImg },
+  { id: 'bag', label: 'Çanta', src: bagImg },
+  { id: 'book', label: 'Kitab', src: bookImg },
+  { id: 'battery', label: 'Batareya', src: batteryImg },
   { id: 'stationery_default', label: 'Digər', src: stationeryDefaultImg },
 ];
 
@@ -132,6 +147,47 @@ export function resolveStationeryIconId(
   }
   if (
     hasAnyKeyword(normName, [
+      'batareya',
+      'batareyka',
+      'element',
+      'akkumulyator',
+      'battery',
+      'duracell',
+      'energizer',
+    ])
+  ) {
+    return 'battery';
+  }
+  if (
+    hasAnyKeyword(normName, [
+      'canta',
+      'cantasi',
+      'bel cantasi',
+      'rukzak',
+      'sumka',
+      'penal',
+      'backpack',
+      'bag',
+    ])
+  ) {
+    return 'bag';
+  }
+  if (
+    hasAnyKeyword(normName, [
+      'oyuncaq',
+      'kukla',
+      'konstruktor',
+      'lego',
+      'pazl',
+      'puzzle',
+      'robot',
+      'toy',
+    ])
+  ) {
+    return 'toy';
+  }
+  if (
+    hasAnyKeyword(normName, [
       'defter',
       'bloknot',
       'gundelik',
@@ -143,6 +199,18 @@ export function resolveStationeryIconId(
     ])
   ) {
     return 'notebook';
+  }
+  if (
+    hasAnyKeyword(normName, [
+      'kitab',
+      'derslik',
+      'test toplusu',
+      'luget',
+      'ensiklopediya',
+      'book',
+    ])
+  ) {
+    return 'book';
   }
   if (
     hasAnyKeyword(normName, [
@@ -201,6 +269,18 @@ export function resolveStationeryIconId(
   }
   if (
     hasAnyKeyword(normName, [
+      'kalkulyator',
+      'calculator',
+      'ofis dest',
+      'qelemqabi',
+      'orqanayzer',
+      'ofis mehsul',
+    ])
+  ) {
+    return 'office_supplies';
+  }
+  if (
+    hasAnyKeyword(normName, [
       'boya',
       'akvarel',
       'guas',
@@ -230,6 +310,18 @@ export function resolveStationeryIconId(
     return 'paper';
   }
 
+  if (hasAnyKeyword(combined, ['batareya', 'battery'])) {
+    return 'battery';
+  }
+  if (hasAnyKeyword(combined, ['canta', 'rukzak', 'sumka'])) {
+    return 'bag';
+  }
+  if (hasAnyKeyword(combined, ['oyuncaq', 'oyun'])) {
+    return 'toy';
+  }
+  if (hasAnyKeyword(combined, ['kitab', 'derslik'])) {
+    return 'book';
+  }
   if (hasAnyKeyword(combined, ['yazi', 'qelem', 'karandas'])) {
     return 'pen';
   }
@@ -249,7 +341,7 @@ export function resolveStationeryIconId(
     return 'paint_brush';
   }
   if (hasAnyKeyword(combined, ['masa', 'ofis'])) {
-    return 'scissors_stapler';
+    return 'office_supplies';
   }
 
   return 'stationery_default';

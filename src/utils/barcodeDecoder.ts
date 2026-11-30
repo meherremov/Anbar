@@ -309,7 +309,15 @@ export function validateAndSanitizeProduct(
     ) {
       return { ok: false, error: 'Alış qiyməti 0 və ya müsbət rəqəm olmalıdır.' };
     }
-    payload.purchasePrice = Math.round(purchasePrice * 100) / 100;
+    const roundedPurchase = Math.round(purchasePrice * 100) / 100;
+    if (roundedPurchase > payload.salePrice) {
+      return {
+        ok: false,
+        error:
+          'Alış qiyməti satış qiymətindən çox ola bilməz. Satış qiymətini artırın və ya alış qiymətini azaldın.',
+      };
+    }
+    payload.purchasePrice = roundedPurchase;
   }
 
   if (values.minStock.trim() !== '') {

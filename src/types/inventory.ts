@@ -25,6 +25,11 @@ export const STATIONERY_ICON_IDS = [
   'glue_tape',
   'scissors_stapler',
   'paint_brush',
+  'office_supplies',
+  'toy',
+  'bag',
+  'book',
+  'battery',
   'stationery_default',
 ] as const;
 
@@ -521,6 +526,54 @@ export interface BarcodeScanResult {
   format: string;
 }
 
+export const DEBT_LIMITS = {
+  NAME_MAX: 160,
+  PHONE_MAX: 40,
+  REF_MAX: 40,
+  NOTES_MAX: 500,
+  TX_NOTE_MAX: 200,
+} as const;
+
+export type DebtDirection = 'receivable' | 'payable';
+export type DebtTransactionType = 'initial' | 'charge' | 'payment';
+
+export interface DebtRecord {
+  id: string;
+  direction: DebtDirection;
+  counterpartyName: string;
+  phone?: string;
+  referenceNo?: string;
+  totalAmount: number;
+  paidAmount: number;
+  dueDate?: string;
+  notes?: string;
+  ownerId: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface DebtTransaction {
+  id: string;
+  debtId: string;
+  ownerId: string;
+  type: DebtTransactionType;
+  amount: number;
+  note?: string;
+  createdAt: Timestamp | null;
+}
+
+export function getDebtRemainingAmount(debt: Pick<DebtRecord, 'totalAmount' | 'paidAmount'>): number {
+  return Math.max(0, Math.round((debt.totalAmount - debt.paidAmount) * 100) / 100);
+}
+
+export function isDebtOverdue(
+  debt: Pick<DebtRecord, 'totalAmount' | 'paidAmount' | 'dueDate'>,
+  todayKey: string
+): boolean {
+  if (!debt.dueDate) return false;
+  return getDebtRemainingAmount(debt) > 0 && debt.dueDate < todayKey;
+}
+
 export type StockFilter = 'all' | 'in_stock' | 'low_stock' | 'out_of_stock';
 export type SortOption = 'updated_desc' | 'name_asc' | 'qty_asc' | 'price_desc';
 export type ActiveView =
@@ -531,5 +584,6 @@ export type ActiveView =
   | 'low_stock'
   | 'categories'
   | 'sales'
+  | 'debts'
   | 'users'
   | 'settings';
