@@ -198,6 +198,62 @@ export function getSaleNetProfit(
   return Math.round((getNetSaleAmount(sale) - cost) * 100) / 100;
 }
 
+export const MIN_MARKUP_OVER_COST_MULTIPLIER = 1.1;
+
+export function getMinAllowedSalePrice(purchasePrice?: number): number | null {
+  if (typeof purchasePrice !== 'number' || !Number.isFinite(purchasePrice)) {
+    return null;
+  }
+  if (purchasePrice <= 0) {
+    return 0;
+  }
+  return Math.round(purchasePrice * MIN_MARKUP_OVER_COST_MULTIPLIER * 100) / 100;
+}
+
+export function getMaxItemDiscountAmount(
+  unitPrice: number,
+  quantity: number,
+  purchasePrice?: number
+): number {
+  const gross = Math.round(Math.max(0, unitPrice) * Math.max(0, quantity) * 100) / 100;
+  const minUnit = getMinAllowedSalePrice(purchasePrice);
+  if (minUnit === null || minUnit <= 0) {
+    return gross;
+  }
+  const minLine = Math.round(minUnit * Math.max(0, quantity) * 100) / 100;
+  return Math.max(0, Math.round((gross - minLine) * 100) / 100);
+}
+
+export const RETURN_WINDOW_DAYS = 14;
+export const RETURN_WINDOW_MS = RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+export function getSaleTimestampMs(sale: Pick<SaleRecord, 'soldAt' | 'id'>): number {
+  if (sale.soldAt && typeof sale.soldAt.toMillis === 'function') {
+    return sale.soldAt.toMillis();
+  }
+  const match = /_(\d{13})_/.exec(sale.id);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
+export function isSaleWithinReturnWindow(
+  sale: Pick<SaleRecord, 'soldAt' | 'id'>,
+  nowMs: number = Date.now()
+): boolean {
+  const ms = getSaleTimestampMs(sale);
+  if (ms <= 0) {
+    return sale.soldAt === null;
+  }
+  return nowMs - ms <= RETURN_WINDOW_MS;
+}
+
+export function canReturnSale(sale: SaleRecord, nowMs: number = Date.now()): boolean {
+  return getNetSaleQuantity(sale) > 0 && isSaleWithinReturnWindow(sale, nowMs);
+}
+
 export type ReceiptTemplateId = 'classic' | 'modern' | 'compact' | 'detailed';
 export type ReceiptFontScale = 'compact' | 'normal' | 'large';
 export type ReceiptDividerStyle = 'dashed' | 'solid' | 'double';
@@ -574,6 +630,64 @@ export function isDebtOverdue(
   return getDebtRemainingAmount(debt) > 0 && debt.dueDate < todayKey;
 }
 
+export const STOCKTAKE_LIMITS = {
+  TITLE_MAX: 120,
+  NOTES_MAX: 500,
+} as const;
+
+export type StocktakeScope = 'full' | 'counted_only';
+
+export interface StocktakeRecord {
+  id: string;
+  title: string;
+  scope: StocktakeScope;
+  appliedToInventory: boolean;
+  countedProductCount: number;
+  matchedCount: number;
+  shortageCount: number;
+  surplusCount: number;
+  shortageUnits: number;
+  surplusUnits: number;
+  shortageValue: number;
+  surplusValue: number;
+  notes?: string;
+  createdByEmail?: string;
+  ownerId: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface StocktakeItemRecord {
+  id: string;
+  stocktakeId: string;
+  ownerId: string;
+  productId: string;
+  productName: string;
+  barcode: string;
+  category: string;
+  unit: string;
+  systemQty: number;
+  countedQty: number;
+  diffQty: number;
+  unitCost?: number;
+  unitPrice: number;
+  diffValue: number;
+  createdAt: Timestamp | null;
+}
+
+export interface StocktakeLineDraft {
+  productId: string;
+  productName: string;
+  barcode: string;
+  category: string;
+  unit: string;
+  systemQty: number;
+  countedQty: number;
+  unitCost?: number;
+  unitPrice: number;
+  lastScannedAt?: number;
+}
+
 export type StockFilter = 'all' | 'in_stock' | 'low_stock' | 'out_of_stock';
 export type SortOption = 'updated_desc' | 'name_asc' | 'qty_asc' | 'price_desc';
 export type ActiveView =
@@ -583,6 +697,7 @@ export type ActiveView =
   | 'inventory'
   | 'low_stock'
   | 'categories'
+  | 'stocktake'
   | 'sales'
   | 'debts'
   | 'users'

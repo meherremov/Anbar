@@ -10,10 +10,14 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  canReturnSale,
   formatPaymentMethodLabel,
   getNetSaleAmount,
   getNetSaleQuantity,
+  getSaleTimestampMs,
+  isSaleWithinReturnWindow,
   RETURN_LIMITS,
+  RETURN_WINDOW_DAYS,
   type BarcodeScanResult,
   type SaleRecord,
   type StationeryIconId,
@@ -41,20 +45,8 @@ const QUICK_REASONS = [
   'Səhv məhsul',
 ] as const;
 
-function getSaleTimestampMs(sale: SaleRecord): number {
-  if (sale.soldAt && typeof sale.soldAt.toMillis === 'function') {
-    return sale.soldAt.toMillis();
-  }
-  const match = /_(\d{13})_/.exec(sale.id);
-  if (match) {
-    const parsed = Number(match[1]);
-    if (!Number.isNaN(parsed)) return parsed;
-  }
-  return 0;
-}
-
 function formatSaleDate(ts: SaleRecord['soldAt'], id: string): string {
-  const ms = getSaleTimestampMs({ soldAt: ts, id } as SaleRecord);
+  const ms = getSaleTimestampMs({ soldAt: ts, id });
   if (!ms) return 'İndi';
   return new Date(ms).toLocaleString('az-AZ', {
     day: '2-digit',
@@ -103,6 +95,11 @@ export function ReturnSaleModal({
       setSelectedSale(initialSale);
       const remaining = getNetSaleQuantity(initialSale);
       setReturnQtyInput(String(remaining > 0 ? remaining : 1));
+      if (!isSaleWithinReturnWindow(initialSale)) {
+        setError(
+          `${RETURN_WINDOW_DAYS} gündən əvvəl satılmış məhsullar üçün qaytarma müddəti bitib.`
+        );
+      }
     } else {
       setSelectedSale(null);
       setSearchQuery('');
@@ -122,8 +119,9 @@ export function ReturnSaleModal({
 
   const returnableSales = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const nowMs = Date.now();
     const sorted = [...sales]
-      .filter((s) => getNetSaleQuantity(s) > 0)
+      .filter((s) => canReturnSale(s, nowMs))
       .sort((a, b) => getSaleTimestampMs(b) - getSaleTimestampMs(a));
 
     if (!q) return sorted.slice(0, 40);
@@ -166,8 +164,18 @@ export function ReturnSaleModal({
     return Math.min(maxRefundAmount, Math.max(0, proportional));
   }, [selectedSale, parsedReturnQty, maxReturnQty, maxRefundAmount]);
 
+  const selectedWithinWindow = selectedSale
+    ? isSaleWithinReturnWindow(selectedSale)
+    : false;
+
   const handleSubmitReturn = async () => {
     if (!selectedSale || submitting) return;
+    if (!isSaleWithinReturnWindow(selectedSale)) {
+      setError(
+        `${RETURN_WINDOW_DAYS} gündən əvvəl satılmış məhsullar üçün qaytarma müddəti bitib.`
+      );
+      return;
+    }
     if (maxReturnQty <= 0) {
       setError('Bu satışdakı bütün məhsullar artıq qaytarılıb.');
       return;
@@ -553,7 +561,12 @@ export function ReturnSaleModal({
                 </button>
                 <button
                   type="button"
-                  disabled={submitting || parsedReturnQty <= 0 || maxReturnQty <= 0}
+                  disabled={
+                    submitting ||
+                    !selectedWithinWindow ||
+                    parsedReturnQty <= 0 ||
+                    maxReturnQty <= 0
+                  }
                   onClick={() => void handleSubmitReturn()}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 rounded-lg cursor-pointer"
                 >

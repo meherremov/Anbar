@@ -574,6 +574,198 @@
         "amount",
         "createdAt"
       ]
+    },
+    "Stocktake": {
+      "title": "Stocktake",
+      "description": "Completed physical warehouse inventory count (Sayım) summary header with shortage/surplus metrics.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Stocktake session title."
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["full", "counted_only"],
+          "description": "Whether all in-scope products or only scanned/counted items were evaluated."
+        },
+        "appliedToInventory": {
+          "type": "boolean",
+          "description": "Whether warehouse product quantities were reconciled to counted amounts."
+        },
+        "countedProductCount": {
+          "type": "number",
+          "description": "Number of product lines included in this stocktake."
+        },
+        "matchedCount": {
+          "type": "number",
+          "description": "Number of products whose counted quantity matched system quantity."
+        },
+        "shortageCount": {
+          "type": "number",
+          "description": "Number of products with shortage (kəsir)."
+        },
+        "surplusCount": {
+          "type": "number",
+          "description": "Number of products with surplus (artıq)."
+        },
+        "shortageUnits": {
+          "type": "number",
+          "description": "Total shortage unit quantity across all shortage lines."
+        },
+        "surplusUnits": {
+          "type": "number",
+          "description": "Total surplus unit quantity across all surplus lines."
+        },
+        "shortageValue": {
+          "type": "number",
+          "description": "Total AZN value of shortages (kəsir məbləği)."
+        },
+        "surplusValue": {
+          "type": "number",
+          "description": "Total AZN value of surpluses (artıq məbləği)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional stocktake notes."
+        },
+        "createdByEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Email of the user who finalized the stocktake."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the store owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "title",
+        "scope",
+        "appliedToInventory",
+        "countedProductCount",
+        "matchedCount",
+        "shortageCount",
+        "surplusCount",
+        "shortageUnits",
+        "surplusUnits",
+        "shortageValue",
+        "surplusValue",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StocktakeItem": {
+      "title": "StocktakeItem",
+      "description": "Individual product count line inside a Stocktake record showing system stock, counted stock, and shortage/surplus variance.",
+      "type": "object",
+      "properties": {
+        "stocktakeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent stocktake document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the store owner."
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Counted product document ID."
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Product name snapshot."
+        },
+        "barcode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-\\.\\/\\+:=\\?&%# ]+$",
+          "description": "Product barcode snapshot."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Product category snapshot."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Unit of measure."
+        },
+        "systemQty": {
+          "type": "number",
+          "description": "Expected system stock quantity at count time."
+        },
+        "countedQty": {
+          "type": "number",
+          "description": "Physically counted stock quantity."
+        },
+        "diffQty": {
+          "type": "number",
+          "description": "Variance quantity (countedQty - systemQty; negative indicates shortage / kəsir)."
+        },
+        "unitCost": {
+          "type": "number",
+          "description": "Optional unit purchase cost at count time."
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "Unit sale price at count time."
+        },
+        "diffValue": {
+          "type": "number",
+          "description": "Monetary value of variance in AZN (negative indicates kəsir)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "stocktakeId",
+        "ownerId",
+        "productId",
+        "productName",
+        "barcode",
+        "category",
+        "unit",
+        "systemQty",
+        "countedQty",
+        "diffQty",
+        "unitPrice",
+        "diffValue",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -606,6 +798,18 @@
         "$ref": "#/entities/DebtTransaction"
       },
       "description": "Immutable payment and charge ledger entries for a parent debt record."
+    },
+    "/stocktakes/{stocktakeId}": {
+      "schema": {
+        "$ref": "#/entities/Stocktake"
+      },
+      "description": "Physical warehouse stocktake summaries isolated per authorized user via ownerId."
+    },
+    "/stocktakes/{stocktakeId}/items/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/StocktakeItem"
+      },
+      "description": "Immutable itemized physical count rows for a parent stocktake record."
     },
     "/authorized_users/{emailId}": {
       "schema": {

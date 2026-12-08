@@ -29,13 +29,15 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from 'react';
-import type {
-  BarcodeScanResult,
-  CheckoutCartItem,
-  PaymentMethod,
-  Product,
-  ReceiptData,
-  ReceiptSettings,
+import {
+  getMaxItemDiscountAmount,
+  getMinAllowedSalePrice,
+  type BarcodeScanResult,
+  type CheckoutCartItem,
+  type PaymentMethod,
+  type Product,
+  type ReceiptData,
+  type ReceiptSettings,
 } from '../types/inventory';
 import {
   createCameraReader,
@@ -204,6 +206,7 @@ export function SaleModal({
           latest &&
           (latest.name !== item.product.name ||
             latest.salePrice !== item.product.salePrice ||
+            latest.purchasePrice !== item.product.purchasePrice ||
             latest.quantity !== item.product.quantity ||
             latest.icon !== item.product.icon ||
             latest.barcode !== item.product.barcode ||
@@ -221,11 +224,16 @@ export function SaleModal({
               ? item.unitPriceOverride
               : latest.salePrice;
           const gross = Math.round(nextQty * effectivePrice * 100) / 100;
+          const maxDisc = getMaxItemDiscountAmount(
+            effectivePrice,
+            nextQty,
+            latest.purchasePrice
+          );
           const nextDiscount =
             typeof item.discountPercent === 'number' && item.discountPercent > 0
-              ? Math.min(gross, Math.round(gross * item.discountPercent) / 100)
+              ? Math.min(maxDisc, gross, Math.round(gross * item.discountPercent) / 100)
               : typeof item.discountAmount === 'number' && item.discountAmount > 0
-              ? Math.min(gross, Math.round(item.discountAmount * 100) / 100)
+              ? Math.min(maxDisc, gross, Math.round(item.discountAmount * 100) / 100)
               : undefined;
           return {
             ...item,
@@ -287,18 +295,20 @@ export function SaleModal({
         const nextQty = Math.round((currentQty + 1) * 100) / 100;
         const unitPrice = getCartItemUnitPrice(prev[existingIdx]);
         const gross = Math.round(nextQty * unitPrice * 100) / 100;
+        const maxDisc = getMaxItemDiscountAmount(unitPrice, nextQty, product.purchasePrice);
         const nextDiscountAmount =
           typeof prev[existingIdx].discountPercent === 'number' &&
           prev[existingIdx].discountPercent! > 0
-            ? Math.min(gross, Math.round(gross * prev[existingIdx].discountPercent!) / 100)
+            ? Math.min(maxDisc, gross, Math.round(gross * prev[existingIdx].discountPercent!) / 100)
             : typeof prev[existingIdx].discountAmount === 'number'
-            ? Math.min(gross, prev[existingIdx].discountAmount!)
+            ? Math.min(maxDisc, gross, prev[existingIdx].discountAmount!)
             : undefined;
         updated[existingIdx] = {
           ...prev[existingIdx],
           product,
           quantity: nextQty,
-          discountAmount: nextDiscountAmount,
+          discountAmount:
+            nextDiscountAmount && nextDiscountAmount > 0 ? nextDiscountAmount : undefined,
         };
         setScanFeedback({
           tone: 'ok',
@@ -511,19 +521,25 @@ export function SaleModal({
           );
           const effectivePrice = priceOverride ?? product.salePrice;
           const gross = Math.round(nextQty * effectivePrice * 100) / 100;
+          const maxDisc = getMaxItemDiscountAmount(
+            effectivePrice,
+            nextQty,
+            product.purchasePrice
+          );
           const nextDiscountAmount =
             typeof prev[existingIdx].discountPercent === 'number' &&
             prev[existingIdx].discountPercent! > 0
-              ? Math.min(gross, Math.round(gross * prev[existingIdx].discountPercent!) / 100)
+              ? Math.min(maxDisc, gross, Math.round(gross * prev[existingIdx].discountPercent!) / 100)
               : typeof prev[existingIdx].discountAmount === 'number'
-              ? Math.min(gross, prev[existingIdx].discountAmount!)
+              ? Math.min(maxDisc, gross, prev[existingIdx].discountAmount!)
               : undefined;
           updated[existingIdx] = {
             ...prev[existingIdx],
             product,
             quantity: nextQty,
             unitPriceOverride: priceOverride,
-            discountAmount: nextDiscountAmount,
+            discountAmount:
+              nextDiscountAmount && nextDiscountAmount > 0 ? nextDiscountAmount : undefined,
           };
           setScanFeedback({
             tone: 'ok',
@@ -637,11 +653,16 @@ export function SaleModal({
         }
         const unitPrice = getCartItemUnitPrice(item);
         const gross = Math.round(clamped * unitPrice * 100) / 100;
+        const maxDisc = getMaxItemDiscountAmount(
+          unitPrice,
+          clamped,
+          item.product.purchasePrice
+        );
         const clampedDiscount =
           typeof item.discountPercent === 'number' && item.discountPercent > 0
-            ? Math.min(gross, Math.round(gross * item.discountPercent) / 100)
+            ? Math.min(maxDisc, gross, Math.round(gross * item.discountPercent) / 100)
             : typeof item.discountAmount === 'number' && item.discountAmount > 0
-            ? Math.min(gross, Math.round(item.discountAmount * 100) / 100)
+            ? Math.min(maxDisc, gross, Math.round(item.discountAmount * 100) / 100)
             : undefined;
         return {
           ...item,
@@ -690,10 +711,23 @@ export function SaleModal({
       return;
     }
 
-    const gross =
-      Math.round(targetItem.quantity * getCartItemUnitPrice(targetItem) * 100) / 100;
+    const unitPrice = getCartItemUnitPrice(targetItem);
+    const gross = Math.round(targetItem.quantity * unitPrice * 100) / 100;
     const clampedPct = Math.min(100, Math.max(0, Math.round(percent * 100) / 100));
     const applied = Math.min(gross, Math.round(gross * clampedPct) / 100);
+    const maxDisc = getMaxItemDiscountAmount(
+      unitPrice,
+      targetItem.quantity,
+      targetItem.product.purchasePrice
+    );
+    const minUnit = getMinAllowedSalePrice(targetItem.product.purchasePrice);
+
+    if (applied > maxDisc + 0.001) {
+      setSaleError(
+        `"${targetItem.product.name}" üçün endirim maya dəyərinin +10%-dən (${minUnit?.toFixed(2) ?? '0.00'} ₼/vahid) aşağı ola bilməz. Maksimum endirim: ${maxDisc.toFixed(2)} ₼.`
+      );
+      return;
+    }
 
     setCart((prev) =>
       prev.map((item) =>
@@ -717,8 +751,14 @@ export function SaleModal({
   const applyItemDiscount = (productId: string) => {
     const targetItem = cart.find((i) => i.product.id === productId);
     if (!targetItem) return;
-    const gross =
-      Math.round(targetItem.quantity * getCartItemUnitPrice(targetItem) * 100) / 100;
+    const unitPrice = getCartItemUnitPrice(targetItem);
+    const gross = Math.round(targetItem.quantity * unitPrice * 100) / 100;
+    const maxDisc = getMaxItemDiscountAmount(
+      unitPrice,
+      targetItem.quantity,
+      targetItem.product.purchasePrice
+    );
+    const minUnit = getMinAllowedSalePrice(targetItem.product.purchasePrice);
     const mode = itemDiscountModes[productId] ?? 'percent';
     const rawStr = (itemDiscountDrafts[productId] ?? '').trim();
     if (!rawStr) {
@@ -734,6 +774,12 @@ export function SaleModal({
     if (mode === 'percent') {
       const clampedPct = Math.min(100, Math.round(val * 100) / 100);
       const applied = Math.min(gross, Math.round(gross * clampedPct) / 100);
+      if (applied > maxDisc + 0.001) {
+        setSaleError(
+          `"${targetItem.product.name}" üçün endirim maya dəyərinin +10%-dən (${minUnit?.toFixed(2) ?? '0.00'} ₼/vahid) aşağı ola bilməz. Maksimum endirim: ${maxDisc.toFixed(2)} ₼.`
+        );
+        return;
+      }
       setCart((prev) =>
         prev.map((item) =>
           item.product.id === productId
@@ -754,6 +800,12 @@ export function SaleModal({
     }
 
     const applied = Math.min(gross, Math.round(val * 100) / 100);
+    if (applied > maxDisc + 0.001) {
+      setSaleError(
+        `"${targetItem.product.name}" üçün endirim maya dəyərinin +10%-dən (${minUnit?.toFixed(2) ?? '0.00'} ₼/vahid) aşağı ola bilməz. Maksimum endirim: ${maxDisc.toFixed(2)} ₼.`
+      );
+      return;
+    }
     setCart((prev) =>
       prev.map((item) =>
         item.product.id === productId
@@ -840,6 +892,24 @@ export function SaleModal({
       if (item.quantity <= 0 || item.quantity > item.product.quantity) {
         setSaleError(
           `"${item.product.name}" üçün mövcud stok (${item.product.quantity} ${item.product.unit}) keçilə bilməz.`
+        );
+        return;
+      }
+
+      const unitPrice = getCartItemUnitPrice(item);
+      const maxDisc = getMaxItemDiscountAmount(
+        unitPrice,
+        item.quantity,
+        item.product.purchasePrice
+      );
+      const itemDisc =
+        typeof item.discountAmount === 'number' && item.discountAmount > 0
+          ? Math.round(item.discountAmount * 100) / 100
+          : 0;
+      if (itemDisc > maxDisc + 0.001) {
+        const minUnit = getMinAllowedSalePrice(item.product.purchasePrice);
+        setSaleError(
+          `"${item.product.name}" üçün endirim maya dəyərinin +10%-dən (${minUnit?.toFixed(2) ?? '0.00'} ₼/vahid) aşağı ola bilməz.`
         );
         return;
       }

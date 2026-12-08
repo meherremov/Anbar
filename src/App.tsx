@@ -32,6 +32,7 @@ import { ReceiptSettingsModal } from './components/ReceiptSettingsModal';
 import { ReturnSaleModal } from './components/ReturnSaleModal';
 import { SaleModal } from './components/SaleModal';
 import { ScreenLockOverlay } from './components/ScreenLockOverlay';
+import { type SaveStocktakePayload } from './components/StocktakeModule';
 import {
   auth,
   db,
@@ -43,7 +44,12 @@ import {
 import {
   DEFAULT_RECEIPT_SETTINGS,
   DEFAULT_SCREEN_LOCK_SETTINGS,
+  getMaxItemDiscountAmount,
+  getMinAllowedSalePrice,
+  isSaleWithinReturnWindow,
+  RETURN_WINDOW_DAYS,
   sanitizeReceiptSettings,
+  STOCKTAKE_LIMITS,
   type ActiveView,
   type AuthorizedUser,
   type BarcodeScanResult,
@@ -59,6 +65,8 @@ import {
   type SaleRecord,
   type ScreenLockSettings,
   type StationeryIconId,
+  type StocktakeItemRecord,
+  type StocktakeRecord,
 } from './types/inventory';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import type { ValidatedProductPayload } from './utils/barcodeDecoder';
@@ -156,6 +164,7 @@ function MainApp() {
   const salesRef = useRef<SaleRecord[]>(sales);
   salesRef.current = sales;
   const [debts, setDebts] = useState<DebtRecord[]>([]);
+  const [stocktakes, setStocktakes] = useState<StocktakeRecord[]>([]);
   const [authorizedUsers, setAuthorizedUsers] = useState<AuthorizedUser[]>([]);
   const [receiptSettings, setReceiptSettings] = useState<ReceiptSettings>(
     DEFAULT_RECEIPT_SETTINGS
@@ -178,6 +187,9 @@ function MainApp() {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<ActiveView>('pos');
+  const activeViewRef = useRef<ActiveView>(activeView);
+  activeViewRef.current = activeView;
+  const createdFromStocktakeRef = useRef<boolean>(false);
 
   // Drawer state
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
@@ -189,7 +201,9 @@ function MainApp() {
   // Scanner modal state
   const [scannerOpen, setScannerOpen] = useState<boolean>(false);
   const [scannerTab, setScannerTab] = useState<'camera' | 'gallery'>('camera');
-  const [scannerTarget, setScannerTarget] = useState<'lookup' | 'field' | 'pos'>('lookup');
+  const [scannerTarget, setScannerTarget] = useState<
+    'lookup' | 'field' | 'pos' | 'stocktake'
+  >('lookup');
 
   // Sale, Return & Receipt modals state
   const [saleOpen, setSaleOpen] = useState<boolean>(false);
@@ -209,6 +223,14 @@ function MainApp() {
     seq: number;
     scan: BarcodeScanResult;
   } | null>(null);
+  const [externalStocktakeScan, setExternalStocktakeScan] = useState<{
+    seq: number;
+    scan: BarcodeScanResult;
+  } | null>(null);
+  const [lastCreatedStocktakeProduct, setLastCreatedStocktakeProduct] = useState<{
+    seq: number;
+    product: Product;
+  } | null>(null);
   const [externalDashboardSearch, setExternalDashboardSearch] = useState<{
     seq: number;
     code: string;
@@ -219,6 +241,8 @@ function MainApp() {
   const [deleteTargetCategory, setDeleteTargetCategory] = useState<CategoryItem | null>(null);
   const [deleteTargetSale, setDeleteTargetSale] = useState<SaleRecord | null>(null);
   const [deleteTargetDebt, setDeleteTargetDebt] = useState<DebtRecord | null>(null);
+  const [deleteTargetStocktake, setDeleteTargetStocktake] =
+    useState<StocktakeRecord | null>(null);
   const [deleteTargetAuthUser, setDeleteTargetAuthUser] = useState<AuthorizedUser | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
 
@@ -335,6 +359,7 @@ function MainApp() {
       setCategories([]);
       setSales([]);
       setDebts([]);
+      setStocktakes([]);
       setAuthorizedUsers([]);
       setReceiptSettings(DEFAULT_RECEIPT_SETTINGS);
       setScreenLock(DEFAULT_SCREEN_LOCK_SETTINGS);
@@ -589,11 +614,69 @@ function MainApp() {
       }
     );
 
+    const stocktakesPath = 'stocktakes';
+    const stocktakesQuery = query(
+      collection(db, stocktakesPath),
+      where('ownerId', '==', user.uid)
+    );
+    const unsubStocktakes = onSnapshot(
+      stocktakesQuery,
+      (snapshot) => {
+        const list: StocktakeRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            title: String(data.title || 'Sayım'),
+            scope: data.scope === 'full' ? 'full' : 'counted_only',
+            appliedToInventory: Boolean(data.appliedToInventory),
+            countedProductCount:
+              typeof data.countedProductCount === 'number'
+                ? data.countedProductCount
+                : 0,
+            matchedCount:
+              typeof data.matchedCount === 'number' ? data.matchedCount : 0,
+            shortageCount:
+              typeof data.shortageCount === 'number' ? data.shortageCount : 0,
+            surplusCount:
+              typeof data.surplusCount === 'number' ? data.surplusCount : 0,
+            shortageUnits:
+              typeof data.shortageUnits === 'number' ? data.shortageUnits : 0,
+            surplusUnits:
+              typeof data.surplusUnits === 'number' ? data.surplusUnits : 0,
+            shortageValue:
+              typeof data.shortageValue === 'number' ? data.shortageValue : 0,
+            surplusValue:
+              typeof data.surplusValue === 'number' ? data.surplusValue : 0,
+            notes:
+              typeof data.notes === 'string' && data.notes ? data.notes : undefined,
+            createdByEmail:
+              typeof data.createdByEmail === 'string' && data.createdByEmail
+                ? data.createdByEmail
+                : undefined,
+            ownerId: String(data.ownerId || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        list.sort((a, b) => {
+          const aMs = a.createdAt?.toMillis?.() ?? 0;
+          const bMs = b.createdAt?.toMillis?.() ?? 0;
+          if (aMs !== bMs) return bMs - aMs;
+          return b.id.localeCompare(a.id);
+        });
+        setStocktakes(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, stocktakesPath);
+      }
+    );
+
     return () => {
       unsubProducts();
       unsubCategories();
       unsubSales();
       unsubDebts();
+      unsubStocktakes();
       unsubReceiptSettings();
       if (unsubAuthUsers) unsubAuthUsers();
     };
@@ -662,6 +745,32 @@ function MainApp() {
         OperationType.CREATE,
         docPath
       );
+      if (createdFromStocktakeRef.current || activeViewRef.current === 'stocktake') {
+        createdFromStocktakeRef.current = false;
+        const createdProduct: Product = {
+          id: productId,
+          name: payload.name,
+          barcode: payload.barcode,
+          barcodeFormat: payload.barcodeFormat,
+          category: payload.category,
+          brand: payload.brand,
+          quantity: payload.quantity,
+          unit: payload.unit,
+          purchasePrice: payload.purchasePrice,
+          salePrice: payload.salePrice,
+          minStock: payload.minStock,
+          shelfLocation: payload.shelfLocation,
+          notes: payload.notes,
+          icon: payload.icon,
+          ownerId: user.uid,
+          createdAt: null,
+          updatedAt: null,
+        };
+        setLastCreatedStocktakeProduct((prev) => ({
+          seq: (prev?.seq ?? 0) + 1,
+          product: createdProduct,
+        }));
+      }
       showNotice(
         mode === 'offline'
           ? 'Məhsul oflayn əlavə edildi (internet gələndə sinxronlaşacaq)'
@@ -765,10 +874,12 @@ function MainApp() {
           grossLineTotal: number;
           itemDiscount: number;
           afterItemDiscount: number;
+          orderHeadroom: number;
         }> = [];
 
         let grossSubtotal = 0;
         let itemsDiscountTotal = 0;
+        let totalOrderHeadroom = 0;
 
         for (const cartItem of items) {
           const productRef = doc(db, 'products', cartItem.product.id);
@@ -842,8 +953,33 @@ function MainApp() {
             Math.round((grossLineTotal - itemDiscount) * 100) / 100
           );
 
+          const maxTotalItemDiscount = getMaxItemDiscountAmount(
+            unitPrice,
+            sellQty,
+            unitCost
+          );
+          const minLineTotal = Math.max(
+            0,
+            Math.round((grossLineTotal - maxTotalItemDiscount) * 100) / 100
+          );
+          const minAllowedUnit = getMinAllowedSalePrice(unitCost);
+          if (
+            minAllowedUnit !== null &&
+            (itemDiscount > 0 || unitPrice < catalogPrice - 0.001) &&
+            afterItemDiscount < minLineTotal - 0.01
+          ) {
+            throw new Error(
+              `"${productName}" üçün minimum satış qiyməti maya dəyəri + 10% (${minAllowedUnit.toFixed(2)} AZN) olmalıdır.`
+            );
+          }
+          const orderHeadroom = Math.max(
+            0,
+            Math.round((afterItemDiscount - minLineTotal) * 100) / 100
+          );
+
           grossSubtotal += grossLineTotal;
           itemsDiscountTotal += itemDiscount;
+          totalOrderHeadroom += orderHeadroom;
 
           baseItems.push({
             productRef,
@@ -859,23 +995,29 @@ function MainApp() {
             grossLineTotal,
             itemDiscount,
             afterItemDiscount,
+            orderHeadroom,
           });
         }
 
         grossSubtotal = Math.round(grossSubtotal * 100) / 100;
         itemsDiscountTotal = Math.round(itemsDiscountTotal * 100) / 100;
-        const netBeforeOrderDiscount = Math.max(
-          0,
-          Math.round((grossSubtotal - itemsDiscountTotal) * 100) / 100
-        );
-        const requestedOrderDiscount =
-          typeof options.discountAmount === 'number' && options.discountAmount > 0
-            ? Math.min(
-                netBeforeOrderDiscount,
-                Math.round(options.discountAmount * 100) / 100
-              )
-            : 0;
+        totalOrderHeadroom = Math.round(totalOrderHeadroom * 100) / 100;
 
+        const rawOrderDiscount =
+          typeof options.discountAmount === 'number' && options.discountAmount > 0
+            ? Math.round(options.discountAmount * 100) / 100
+            : 0;
+        if (rawOrderDiscount > totalOrderHeadroom + 0.01) {
+          throw new Error(
+            `Ümumi endirim maya dəyəri + 10% həddindən aşağı düşür. Maksimum endirim: ${totalOrderHeadroom.toFixed(2)} AZN`
+          );
+        }
+        const requestedOrderDiscount = Math.min(totalOrderHeadroom, rawOrderDiscount);
+
+        const lastHeadroomIndex = baseItems.reduce(
+          (acc, entry, idx) => (entry.orderHeadroom > 0 ? idx : acc),
+          -1
+        );
         let remainingOrderDiscount = requestedOrderDiscount;
         const receiptLines: ReceiptLineItem[] = [];
         const batch = writeBatch(db);
@@ -883,18 +1025,22 @@ function MainApp() {
         for (let i = 0; i < baseItems.length; i++) {
           const entry = baseItems[i];
           let extraLineDiscount = 0;
-          if (requestedOrderDiscount > 0 && netBeforeOrderDiscount > 0) {
-            if (i === baseItems.length - 1) {
+          if (
+            requestedOrderDiscount > 0 &&
+            totalOrderHeadroom > 0 &&
+            entry.orderHeadroom > 0
+          ) {
+            if (i === lastHeadroomIndex) {
               extraLineDiscount = Math.min(
-                entry.afterItemDiscount,
+                entry.orderHeadroom,
                 remainingOrderDiscount
               );
             } else {
               extraLineDiscount = Math.min(
-                entry.afterItemDiscount,
+                entry.orderHeadroom,
                 Math.round(
                   requestedOrderDiscount *
-                    (entry.afterItemDiscount / netBeforeOrderDiscount) *
+                    (entry.orderHeadroom / totalOrderHeadroom) *
                     100
                 ) / 100
               );
@@ -1024,10 +1170,12 @@ function MainApp() {
             grossLineTotal: number;
             itemDiscount: number;
             afterItemDiscount: number;
+            orderHeadroom: number;
           }> = [];
 
           let grossSubtotal = 0;
           let itemsDiscountTotal = 0;
+          let totalOrderHeadroom = 0;
 
           for (const { cartItem, productRef, snap } of snapshots) {
             if (!snap.exists()) {
@@ -1073,8 +1221,33 @@ function MainApp() {
               Math.round((grossLineTotal - itemDiscount) * 100) / 100
             );
 
+            const maxTotalItemDiscount = getMaxItemDiscountAmount(
+              unitPrice,
+              sellQty,
+              unitCost
+            );
+            const minLineTotal = Math.max(
+              0,
+              Math.round((grossLineTotal - maxTotalItemDiscount) * 100) / 100
+            );
+            const minAllowedUnit = getMinAllowedSalePrice(unitCost);
+            if (
+              minAllowedUnit !== null &&
+              (itemDiscount > 0 || unitPrice < catalogPrice - 0.001) &&
+              afterItemDiscount < minLineTotal - 0.01
+            ) {
+              throw new Error(
+                `"${productName}" üçün minimum satış qiyməti maya dəyəri + 10% (${minAllowedUnit.toFixed(2)} AZN) olmalıdır.`
+              );
+            }
+            const orderHeadroom = Math.max(
+              0,
+              Math.round((afterItemDiscount - minLineTotal) * 100) / 100
+            );
+
             grossSubtotal += grossLineTotal;
             itemsDiscountTotal += itemDiscount;
+            totalOrderHeadroom += orderHeadroom;
 
             baseItems.push({
               productRef,
@@ -1090,23 +1263,29 @@ function MainApp() {
               grossLineTotal,
               itemDiscount,
               afterItemDiscount,
+              orderHeadroom,
             });
           }
 
           grossSubtotal = Math.round(grossSubtotal * 100) / 100;
           itemsDiscountTotal = Math.round(itemsDiscountTotal * 100) / 100;
-          const netBeforeOrderDiscount = Math.max(
-            0,
-            Math.round((grossSubtotal - itemsDiscountTotal) * 100) / 100
-          );
-          const requestedOrderDiscount =
-            typeof options.discountAmount === 'number' && options.discountAmount > 0
-              ? Math.min(
-                  netBeforeOrderDiscount,
-                  Math.round(options.discountAmount * 100) / 100
-                )
-              : 0;
+          totalOrderHeadroom = Math.round(totalOrderHeadroom * 100) / 100;
 
+          const rawOrderDiscount =
+            typeof options.discountAmount === 'number' && options.discountAmount > 0
+              ? Math.round(options.discountAmount * 100) / 100
+              : 0;
+          if (rawOrderDiscount > totalOrderHeadroom + 0.01) {
+            throw new Error(
+              `Ümumi endirim maya dəyəri + 10% həddindən aşağı düşür. Maksimum endirim: ${totalOrderHeadroom.toFixed(2)} AZN`
+            );
+          }
+          const requestedOrderDiscount = Math.min(totalOrderHeadroom, rawOrderDiscount);
+
+          const lastHeadroomIndex = baseItems.reduce(
+            (acc, entry, idx) => (entry.orderHeadroom > 0 ? idx : acc),
+            -1
+          );
           let remainingOrderDiscount = requestedOrderDiscount;
           const receiptLines: ReceiptLineItem[] = [];
 
@@ -1114,18 +1293,22 @@ function MainApp() {
           for (let i = 0; i < baseItems.length; i++) {
             const entry = baseItems[i];
             let extraLineDiscount = 0;
-            if (requestedOrderDiscount > 0 && netBeforeOrderDiscount > 0) {
-              if (i === baseItems.length - 1) {
+            if (
+              requestedOrderDiscount > 0 &&
+              totalOrderHeadroom > 0 &&
+              entry.orderHeadroom > 0
+            ) {
+              if (i === lastHeadroomIndex) {
                 extraLineDiscount = Math.min(
-                  entry.afterItemDiscount,
+                  entry.orderHeadroom,
                   remainingOrderDiscount
                 );
               } else {
                 extraLineDiscount = Math.min(
-                  entry.afterItemDiscount,
+                  entry.orderHeadroom,
                   Math.round(
                     requestedOrderDiscount *
-                      (entry.afterItemDiscount / netBeforeOrderDiscount) *
+                      (entry.orderHeadroom / totalOrderHeadroom) *
                       100
                   ) / 100
                 );
@@ -1228,7 +1411,8 @@ function MainApp() {
           error instanceof Error &&
           (error.message.includes('kifayət qədər stok') ||
             error.message.includes('tapılmadı') ||
-            error.message.includes('aid deyil'))
+            error.message.includes('aid deyil') ||
+            error.message.includes('maya dəyəri'))
         ) {
           throw error;
         }
@@ -1313,6 +1497,7 @@ function MainApp() {
               totalAmount: localSale.totalAmount,
               returnedQuantity: localSale.returnedQuantity,
               returnedAmount: localSale.returnedAmount,
+              soldAt: localSale.soldAt,
             };
           }
         }
@@ -1321,6 +1506,12 @@ function MainApp() {
         }
         if (saleData.ownerId !== user.uid) {
           throw new Error('Bu satış qeydi sizin hesabınıza aid deyil.');
+        }
+        const saleSoldAt = (saleData.soldAt as SaleRecord['soldAt']) ?? sale.soldAt;
+        if (!isSaleWithinReturnWindow({ soldAt: saleSoldAt, id: sale.id })) {
+          throw new Error(
+            `${RETURN_WINDOW_DAYS} gündən əvvəl satılmış məhsul üçün qaytarma müddəti bitib.`
+          );
         }
 
         const origQty = Number(saleData.quantity ?? sale.quantity);
@@ -1414,6 +1605,12 @@ function MainApp() {
           if (saleData.ownerId !== user.uid) {
             throw new Error('Bu satış qeydi sizin hesabınıza aid deyil.');
           }
+          const saleSoldAt = (saleData.soldAt as SaleRecord['soldAt']) ?? sale.soldAt;
+          if (!isSaleWithinReturnWindow({ soldAt: saleSoldAt, id: sale.id })) {
+            throw new Error(
+              `${RETURN_WINDOW_DAYS} gündən əvvəl satılmış məhsul üçün qaytarma müddəti bitib.`
+            );
+          }
 
           const origQty = Number(saleData.quantity ?? 0);
           const origTotal = Number(saleData.totalAmount ?? 0);
@@ -1473,7 +1670,8 @@ function MainApp() {
           (error.message.includes('Maksimum qaytarıla') ||
             error.message.includes('tapılmadı') ||
             error.message.includes('aid deyil') ||
-            error.message.includes('0-dan böyük'))
+            error.message.includes('0-dan böyük') ||
+            error.message.includes('gündən əvvəl'))
         ) {
           throw error;
         }
@@ -2029,6 +2227,230 @@ function MainApp() {
     [user]
   );
 
+  const handleSaveStocktake = useCallback(
+    async (payload: SaveStocktakePayload) => {
+      if (!user) return;
+      if (payload.items.length === 0) {
+        throw new Error('Yadda saxlamaq üçün ən azı 1 məhsul sayılmalıdır.');
+      }
+
+      const stocktakeId = makeSafeDocId('st');
+      const stocktakeRef = doc(db, 'stocktakes', stocktakeId);
+      const docPath = `stocktakes/${stocktakeId}`;
+      const productMap = new Map(productsRef.current.map((p) => [p.id, p]));
+
+      let matchedCount = 0;
+      let shortageCount = 0;
+      let surplusCount = 0;
+      let shortageUnits = 0;
+      let surplusUnits = 0;
+      let shortageValue = 0;
+      let surplusValue = 0;
+
+      const preparedItems = payload.items.map((item) => {
+        const liveProduct = productMap.get(item.productId);
+        const systemQty = Math.max(0, Math.round(item.systemQty * 100) / 100);
+        const countedQty = Math.max(0, Math.round(item.countedQty * 100) / 100);
+        const diffQty = Math.round((countedQty - systemQty) * 100) / 100;
+        const unitPrice = Math.max(0, Math.round(item.unitPrice * 100) / 100);
+        const unitCost =
+          typeof item.unitCost === 'number' &&
+          !Number.isNaN(item.unitCost) &&
+          item.unitCost >= 0
+            ? Math.round(item.unitCost * 100) / 100
+            : undefined;
+        const diffValue = Math.round(diffQty * unitPrice * 100) / 100;
+
+        if (Math.abs(diffQty) < 0.001) {
+          matchedCount += 1;
+        } else if (diffQty < 0) {
+          shortageCount += 1;
+          shortageUnits += Math.abs(diffQty);
+          shortageValue += Math.abs(diffValue);
+        } else {
+          surplusCount += 1;
+          surplusUnits += diffQty;
+          surplusValue += diffValue;
+        }
+
+        const safeBarcode = (item.barcode.trim() || item.productId).slice(0, 64);
+
+        return {
+          item,
+          liveProduct,
+          systemQty,
+          countedQty,
+          diffQty,
+          unitPrice,
+          unitCost,
+          diffValue,
+          safeBarcode,
+          shouldUpdateProduct: Boolean(
+            payload.applyToInventory &&
+              liveProduct &&
+              liveProduct.ownerId === user.uid &&
+              Math.abs(diffQty) >= 0.001
+          ),
+        };
+      });
+
+      shortageUnits = Math.round(shortageUnits * 100) / 100;
+      surplusUnits = Math.round(surplusUnits * 100) / 100;
+      shortageValue = Math.round(shortageValue * 100) / 100;
+      surplusValue = Math.round(surplusValue * 100) / 100;
+
+      const cleanTitle =
+        (payload.title.trim() || 'Anbar Sayımı').slice(0, STOCKTAKE_LIMITS.TITLE_MAX);
+      const cleanNotes = payload.notes?.trim().slice(0, STOCKTAKE_LIMITS.NOTES_MAX);
+      const cashierEmail = (user.email || '').trim().slice(0, 160);
+
+      const parentPayload: Record<string, unknown> = {
+        title: cleanTitle,
+        scope: payload.scope,
+        appliedToInventory: Boolean(payload.applyToInventory),
+        countedProductCount: preparedItems.length,
+        matchedCount,
+        shortageCount,
+        surplusCount,
+        shortageUnits,
+        surplusUnits,
+        shortageValue,
+        surplusValue,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanNotes) parentPayload.notes = cleanNotes;
+      if (cashierEmail) parentPayload.createdByEmail = cashierEmail;
+
+      const MAX_OPS_PER_BATCH = 420;
+      type ChunkItem = (typeof preparedItems)[number];
+      const chunks: ChunkItem[][] = [];
+      let currentChunk: ChunkItem[] = [];
+      let currentOps = 1; // Reserve 1 op for parent create/update in each batch
+
+      for (const entry of preparedItems) {
+        const opsNeeded = entry.shouldUpdateProduct ? 2 : 1;
+        if (currentChunk.length > 0 && currentOps + opsNeeded > MAX_OPS_PER_BATCH) {
+          chunks.push(currentChunk);
+          currentChunk = [];
+          currentOps = 1;
+        }
+        currentChunk.push(entry);
+        currentOps += opsNeeded;
+      }
+      if (currentChunk.length > 0) {
+        chunks.push(currentChunk);
+      }
+
+      let finalMode: 'online' | 'offline' = 'online';
+      for (let c = 0; c < chunks.length; c++) {
+        const chunk = chunks[c];
+        const batch = writeBatch(db);
+        if (c === 0) {
+          batch.set(stocktakeRef, parentPayload);
+        } else {
+          batch.update(stocktakeRef, {
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        for (const entry of chunk) {
+          const itemId = makeSafeDocId('sti');
+          const itemDoc: Record<string, unknown> = {
+            stocktakeId,
+            ownerId: user.uid,
+            productId: entry.item.productId,
+            productName: entry.item.productName.slice(0, 160),
+            barcode: entry.safeBarcode,
+            category: entry.item.category.slice(0, 64),
+            unit: entry.item.unit.slice(0, 24),
+            systemQty: entry.systemQty,
+            countedQty: entry.countedQty,
+            diffQty: entry.diffQty,
+            unitPrice: entry.unitPrice,
+            diffValue: entry.diffValue,
+            createdAt: serverTimestamp(),
+          };
+          if (typeof entry.unitCost === 'number') {
+            itemDoc.unitCost = entry.unitCost;
+          }
+          batch.set(doc(db, 'stocktakes', stocktakeId, 'items', itemId), itemDoc);
+
+          if (entry.shouldUpdateProduct) {
+            batch.update(doc(db, 'products', entry.item.productId), {
+              quantity: entry.countedQty,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        const mode = await runOfflineSafeWrite(
+          () => batch.commit(),
+          c === 0 ? OperationType.CREATE : OperationType.WRITE,
+          docPath
+        );
+        if (mode === 'offline') finalMode = 'offline';
+      }
+
+      showNotice(
+        finalMode === 'offline'
+          ? 'Sayım oflayn yadda saxlanıldı (internet gələndə sinxronlaşacaq)'
+          : payload.applyToInventory
+          ? `Sayım tamamlandı və anbar qalıqları yeniləndi (${preparedItems.length} çeşid)`
+          : `Sayım aktı yadda saxlanıldı (${preparedItems.length} çeşid)`
+      );
+    },
+    [user, showNotice]
+  );
+
+  const handleFetchStocktakeItems = useCallback(
+    async (stocktakeId: string): Promise<StocktakeItemRecord[]> => {
+      if (!user) return [];
+      const itemsPath = `stocktakes/${stocktakeId}/items`;
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'stocktakes', stocktakeId, 'items'),
+            where('ownerId', '==', user.uid)
+          )
+        );
+        const list: StocktakeItemRecord[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            stocktakeId: String(data.stocktakeId || stocktakeId),
+            ownerId: String(data.ownerId || ''),
+            productId: String(data.productId || ''),
+            productName: String(data.productName || ''),
+            barcode: String(data.barcode || ''),
+            category: String(data.category || 'Digər'),
+            unit: String(data.unit || 'ədəd'),
+            systemQty: typeof data.systemQty === 'number' ? data.systemQty : 0,
+            countedQty: typeof data.countedQty === 'number' ? data.countedQty : 0,
+            diffQty: typeof data.diffQty === 'number' ? data.diffQty : 0,
+            unitCost:
+              typeof data.unitCost === 'number' ? data.unitCost : undefined,
+            unitPrice: typeof data.unitPrice === 'number' ? data.unitPrice : 0,
+            diffValue: typeof data.diffValue === 'number' ? data.diffValue : 0,
+            createdAt: data.createdAt || null,
+          };
+        });
+        list.sort((a, b) => {
+          if ((a.diffQty < 0) !== (b.diffQty < 0)) {
+            return a.diffQty < 0 ? -1 : 1;
+          }
+          return a.productName.localeCompare(b.productName, 'az');
+        });
+        return list;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, itemsPath);
+        return [];
+      }
+    },
+    [user]
+  );
+
   const handleConfirmDelete = async () => {
     setDeleting(true);
     try {
@@ -2088,6 +2510,44 @@ function MainApp() {
         );
         showNotice('Borc qeydi silindi');
         setDeleteTargetDebt(null);
+      } else if (deleteTargetStocktake) {
+        const stocktakeId = deleteTargetStocktake.id;
+        const path = `stocktakes/${stocktakeId}`;
+        await runOfflineSafeWrite(
+          async () => {
+            if (user) {
+              const itemSnap = await getDocs(
+                query(
+                  collection(db, 'stocktakes', stocktakeId, 'items'),
+                  where('ownerId', '==', user.uid)
+                )
+              );
+              const refs = itemSnap.docs.map((d) => d.ref);
+              const MAX_DEL_BATCH = 450;
+              for (let i = 0; i < refs.length; i += MAX_DEL_BATCH) {
+                const slice = refs.slice(i, i + MAX_DEL_BATCH);
+                const isLast = i + MAX_DEL_BATCH >= refs.length;
+                const batch = writeBatch(db);
+                for (const ref of slice) {
+                  batch.delete(ref);
+                }
+                if (isLast) {
+                  batch.delete(doc(db, 'stocktakes', stocktakeId));
+                }
+                await batch.commit();
+              }
+              if (refs.length === 0) {
+                await deleteDoc(doc(db, 'stocktakes', stocktakeId));
+              }
+            } else {
+              await deleteDoc(doc(db, 'stocktakes', stocktakeId));
+            }
+          },
+          OperationType.DELETE,
+          path
+        );
+        showNotice('Sayım aktı silindi');
+        setDeleteTargetStocktake(null);
       } else if (deleteTargetAuthUser) {
         const path = `authorized_users/${deleteTargetAuthUser.id}`;
         try {
@@ -2119,6 +2579,14 @@ function MainApp() {
 
       if (scannerTarget === 'pos') {
         setExternalPosScan((prev) => ({
+          seq: (prev?.seq ?? 0) + 1,
+          scan: result,
+        }));
+        return;
+      }
+
+      if (scannerTarget === 'stocktake') {
+        setExternalStocktakeScan((prev) => ({
           seq: (prev?.seq ?? 0) + 1,
           scan: result,
         }));
@@ -2168,6 +2636,7 @@ function MainApp() {
       deleteTargetCategory ||
       deleteTargetSale ||
       deleteTargetDebt ||
+      deleteTargetStocktake ||
       deleteTargetAuthUser
   );
 
@@ -2206,11 +2675,17 @@ function MainApp() {
           deleteTargetCategory ||
           deleteTargetSale ||
           deleteTargetDebt ||
+          deleteTargetStocktake ||
           deleteTargetAuthUser
       );
       if (!anyBlockingModalOpen) {
         if (activeView === 'pos') {
           setExternalPosScan((prev) => ({
+            seq: (prev?.seq ?? 0) + 1,
+            scan: result,
+          }));
+        } else if (activeView === 'stocktake') {
+          setExternalStocktakeScan((prev) => ({
             seq: (prev?.seq ?? 0) + 1,
             scan: result,
           }));
@@ -2234,6 +2709,7 @@ function MainApp() {
       deleteTargetCategory,
       deleteTargetSale,
       deleteTargetDebt,
+      deleteTargetStocktake,
       deleteTargetAuthUser,
       handleBarcodeDetected,
     ]
@@ -2278,6 +2754,7 @@ function MainApp() {
       <InventoryDashboard
         activeView={activeView}
         onChangeActiveView={setActiveView}
+        userUid={user.uid}
         userEmail={user.email || OWNER_EMAIL}
         isAdmin={isAdmin}
         theme={theme}
@@ -2286,6 +2763,7 @@ function MainApp() {
         customCategories={categories}
         sales={sales}
         debts={debts}
+        stocktakes={stocktakes}
         authorizedUsers={authorizedUsers}
         receiptSettings={receiptSettings}
         screenLockSettings={screenLock}
@@ -2294,6 +2772,8 @@ function MainApp() {
         hasBlockingModal={hasAnyBlockingModal}
         externalSearch={externalDashboardSearch}
         externalPosScan={externalPosScan}
+        externalStocktakeScan={externalStocktakeScan}
+        lastCreatedStocktakeProduct={lastCreatedStocktakeProduct}
         onSignOut={handleSignOut}
         onLockNow={() => {
           if (screenLock.lockPinHash && screenLock.lockPinSalt) {
@@ -2304,12 +2784,14 @@ function MainApp() {
         }}
         onOpenPinSetup={() => setPinSetupOpen(true)}
         onOpenNewProduct={() => {
+          createdFromStocktakeRef.current = false;
           setEditingProduct(null);
           setInitialBarcode(null);
           setDrawerMode('create');
           setDrawerOpen(true);
         }}
         onOpenEditProduct={(product) => {
+          createdFromStocktakeRef.current = false;
           setEditingProduct(product);
           setInitialBarcode(null);
           setDrawerMode('edit');
@@ -2327,6 +2809,14 @@ function MainApp() {
         }}
         onConfirmCheckout={handleConfirmCheckout}
         onCreateMissingProductFromPos={(scan) => {
+          createdFromStocktakeRef.current = false;
+          setEditingProduct(null);
+          setDrawerMode('create');
+          setInitialBarcode(scan ?? null);
+          setDrawerOpen(true);
+        }}
+        onCreateMissingProductFromStocktake={(scan) => {
+          createdFromStocktakeRef.current = true;
           setEditingProduct(null);
           setDrawerMode('create');
           setInitialBarcode(scan ?? null);
@@ -2347,6 +2837,9 @@ function MainApp() {
         onRecordDebtTransaction={handleRecordDebtTransaction}
         onRequestDeleteDebt={(debt) => setDeleteTargetDebt(debt)}
         onSubscribeDebtHistory={handleSubscribeDebtHistory}
+        onSaveStocktake={handleSaveStocktake}
+        onFetchStocktakeItems={handleFetchStocktakeItems}
+        onRequestDeleteStocktake={(stocktake) => setDeleteTargetStocktake(stocktake)}
         onAddAuthorizedUser={handleAddAuthorizedUser}
         onRequestDeleteAuthorizedUser={(authUser) => setDeleteTargetAuthUser(authUser)}
       />
@@ -2359,6 +2852,7 @@ function MainApp() {
         categories={categories.map((c) => c.name)}
         existingProducts={products}
         onClose={() => {
+          createdFromStocktakeRef.current = false;
           setDrawerOpen(false);
           setEditingProduct(null);
           setInitialBarcode(null);
@@ -2387,11 +2881,15 @@ function MainApp() {
         title={
           scannerTarget === 'field'
             ? 'Məhsul üçün barkod oxu'
+            : scannerTarget === 'stocktake'
+            ? 'Sayım üçün barkod oxu'
             : 'Barkodla məhsul tap və ya əlavə et'
         }
         subtitle={
           scannerTarget === 'field'
             ? 'Barkod oxunduqdan sonra avtomatik olaraq məhsul formasına yazılacaq.'
+            : scannerTarget === 'stocktake'
+            ? 'Oxunan barkod avtomatik olaraq sayım siyahısına əlavə olunacaq.'
             : 'Barkod mağazada varsa dərhal açılacaq, yoxdursa yeni məhsul kimi əlavə ediləcək.'
         }
         onClose={() => setScannerOpen(false)}
@@ -2469,6 +2967,7 @@ function MainApp() {
             deleteTargetCategory ||
             deleteTargetSale ||
             deleteTargetDebt ||
+            deleteTargetStocktake ||
             deleteTargetAuthUser
         )}
         title={
@@ -2478,6 +2977,8 @@ function MainApp() {
             ? `"${deleteTargetSale.productName}" satış qeydi silinsin?`
             : deleteTargetDebt
             ? `"${deleteTargetDebt.counterpartyName}" borc qeydi silinsin?`
+            : deleteTargetStocktake
+            ? `"${deleteTargetStocktake.title}" sayım aktı silinsin?`
             : deleteTargetAuthUser
             ? `"${deleteTargetAuthUser.email}" giriş icazəsi ləğv edilsin?`
             : `"${deleteTargetCategory?.name}" kateqoriyası silinsin?`
@@ -2489,6 +2990,8 @@ function MainApp() {
             ? 'Bu satış qeydi satış hesabatından silinəcək (anbar stok miqdarına təsir etmir).'
             : deleteTargetDebt
             ? 'Bu borc qeydi və bütün əlaqəli ödəniş tarixçəsi silinəcək.'
+            : deleteTargetStocktake
+            ? 'Bu sayım aktı və daxilindəki bütün sayım sətirləri tarixçədən silinəcək (mövcud anbar stokları dəyişməyəcək).'
             : deleteTargetAuthUser
             ? 'Bu hesab artıq mağaza sisteminə daxil ola bilməyəcək. İstədiyiniz vaxt yenidən əlavə edə bilərsiniz.'
             : 'Bu kateqoriya siyahıdan silinəcək. Bu kateqoriyaya aid mövcud məhsullar silinməyəcək.'
@@ -2499,6 +3002,7 @@ function MainApp() {
           setDeleteTargetCategory(null);
           setDeleteTargetSale(null);
           setDeleteTargetDebt(null);
+          setDeleteTargetStocktake(null);
           setDeleteTargetAuthUser(null);
         }}
         onConfirm={handleConfirmDelete}

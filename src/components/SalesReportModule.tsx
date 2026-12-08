@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
+  canReturnSale,
   formatPaymentMethodLabel,
   getNetSaleAmount,
   getNetSaleQuantity,
@@ -892,7 +893,7 @@ export function SalesReportModule({
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
-                            {remainingQty > 0 ? (
+                            {canReturnSale(sale) ? (
                               <button
                                 type="button"
                                 onClick={() => onRequestReturnSale(sale)}
@@ -1050,7 +1051,7 @@ export function SalesReportModule({
                         {sale.receiptNumber ? ` · ${sale.receiptNumber}` : ''}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
-                        {remainingQty > 0 ? (
+                        {canReturnSale(sale) ? (
                           <button
                             type="button"
                             onClick={() => onRequestReturnSale(sale)}

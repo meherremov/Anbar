@@ -9,7 +9,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { Product } from '../types/inventory';
+import { getMinAllowedSalePrice, type Product } from '../types/inventory';
 import { parseLocaleNumber } from '../utils/barcodeDecoder';
 import { ProductThumb } from './ProductThumb';
 
@@ -112,6 +112,10 @@ export function QuickAddModal({
     ? Math.max(0, Math.round((selectedProduct.quantity - existingInCartQty) * 100) / 100)
     : 0;
 
+  const minAllowedPrice = selectedProduct
+    ? getMinAllowedSalePrice(selectedProduct.purchasePrice)
+    : null;
+
   const linePreview =
     parsedQty > 0 && !Number.isNaN(parsedPrice)
       ? Math.round(parsedQty * parsedPrice * 100) / 100
@@ -157,6 +161,18 @@ export function QuickAddModal({
 
     if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
       setError('Satış qiymətini düzgün daxil edin.');
+      return;
+    }
+
+    if (
+      minAllowedPrice !== null &&
+      minAllowedPrice > 0 &&
+      parsedPrice < selectedProduct.salePrice - 0.001 &&
+      parsedPrice < minAllowedPrice - 0.001
+    ) {
+      setError(
+        `Endirimli satış qiyməti maya dəyəri + 10%-dən (${minAllowedPrice.toFixed(2)} AZN) aşağı ola bilməz.`
+      );
       return;
     }
 
@@ -420,6 +436,9 @@ export function QuickAddModal({
                 />
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                   Kataloq qiyməti: {selectedProduct.salePrice.toFixed(2)} AZN
+                  {minAllowedPrice !== null && minAllowedPrice > 0
+                    ? ` · Min (maya +10%): ${minAllowedPrice.toFixed(2)} AZN`
+                    : ''}
                 </p>
               </div>
             </div>

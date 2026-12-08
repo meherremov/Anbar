@@ -26,13 +26,15 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import type {
-  BarcodeScanResult,
-  CheckoutCartItem,
-  PaymentMethod,
-  Product,
-  ReceiptData,
-  ReceiptSettings,
+import {
+  getMaxItemDiscountAmount,
+  getMinAllowedSalePrice,
+  type BarcodeScanResult,
+  type CheckoutCartItem,
+  type PaymentMethod,
+  type Product,
+  type ReceiptData,
+  type ReceiptSettings,
 } from '../types/inventory';
 import { parseLocaleNumber } from '../utils/barcodeDecoder';
 import { triggerBrowserPrint } from '../utils/thermalPrinter';
@@ -199,6 +201,7 @@ export function PosWorkspace({
           latest &&
           (latest.name !== item.product.name ||
             latest.salePrice !== item.product.salePrice ||
+            latest.purchasePrice !== item.product.purchasePrice ||
             latest.quantity !== item.product.quantity ||
             latest.icon !== item.product.icon ||
             latest.barcode !== item.product.barcode ||
@@ -217,11 +220,16 @@ export function PosWorkspace({
               ? item.unitPriceOverride
               : latest.salePrice;
           const gross = Math.round(nextQty * effectivePrice * 100) / 100;
+          const maxDisc = getMaxItemDiscountAmount(
+            effectivePrice,
+            nextQty,
+            latest.purchasePrice
+          );
           const nextDiscount =
             typeof item.discountPercent === 'number' && item.discountPercent > 0
-              ? Math.min(gross, Math.round(gross * item.discountPercent) / 100)
+              ? Math.min(maxDisc, gross, Math.round(gross * item.discountPercent) / 100)
               : typeof item.discountAmount === 'number' && item.discountAmount > 0
-              ? Math.min(gross, Math.round(item.discountAmount * 100) / 100)
+              ? Math.min(maxDisc, gross, Math.round(item.discountAmount * 100) / 100)
               : undefined;
           return {
             ...item,
@@ -282,17 +290,18 @@ export function PosWorkspace({
         const nextQty = Math.round((curQty + 1) * 100) / 100;
         const unitPrice = getCartItemUnitPrice(prev[idx]);
         const gross = Math.round(nextQty * unitPrice * 100) / 100;
+        const maxDisc = getMaxItemDiscountAmount(unitPrice, nextQty, product.purchasePrice);
         const nextDiscountAmount =
           typeof prev[idx].discountPercent === 'number' && prev[idx].discountPercent > 0
-            ? Math.min(gross, Math.round(gross * prev[idx].discountPercent!) / 100)
+            ? Math.min(maxDisc, gross, Math.round(gross * prev[idx].discountPercent!) / 100)
             : typeof prev[idx].discountAmount === 'number'
-            ? Math.min(gross, prev[idx].discountAmount!)
+            ? Math.min(maxDisc, gross, prev[idx].discountAmount!)
             : undefined;
         updated[idx] = {
           ...prev[idx],
           product,
           quantity: nextQty,
-          discountAmount: nextDiscountAmount,
+          discountAmount: nextDiscountAmount && nextDiscountAmount > 0 ? nextDiscountAmount : undefined,
         };
         setStatusBanner({
           tone: 'ok',
@@ -345,19 +354,25 @@ export function PosWorkspace({
           );
           const effectivePrice = priceOverride ?? product.salePrice;
           const gross = Math.round(nextQty * effectivePrice * 100) / 100;
+          const maxDisc = getMaxItemDiscountAmount(
+            effectivePrice,
+            nextQty,
+            product.purchasePrice
+          );
           const nextDiscountAmount =
             typeof prev[idx].discountPercent === 'number' &&
             prev[idx].discountPercent! > 0
-              ? Math.min(gross, Math.round(gross * prev[idx].discountPercent!) / 100)
+              ? Math.min(maxDisc, gross, Math.round(gross * prev[idx].discountPercent!) / 100)
               : typeof prev[idx].discountAmount === 'number'
-              ? Math.min(gross, prev[idx].discountAmount!)
+              ? Math.min(maxDisc, gross, prev[idx].discountAmount!)
               : undefined;
           updated[idx] = {
             ...prev[idx],
             product,
             quantity: nextQty,
             unitPriceOverride: priceOverride,
-            discountAmount: nextDiscountAmount,
+            discountAmount:
+              nextDiscountAmount && nextDiscountAmount > 0 ? nextDiscountAmount : undefined,
           };
           setStatusBanner({
             tone: 'ok',
@@ -479,6 +494,29 @@ export function PosWorkspace({
     return Math.min(netAfterItemDiscounts, Math.round(val * 100) / 100);
   }, [discountInput, discountMode, netAfterItemDiscounts]);
 
+  const totalOrderDiscountHeadroom = useMemo(() => {
+    const total = cart.reduce((sum, item) => {
+      const unitPrice = getCartItemUnitPrice(item);
+      const gross = Math.round(item.quantity * unitPrice * 100) / 100;
+      const itemDisc =
+        typeof item.discountAmount === 'number' && item.discountAmount > 0
+          ? Math.min(gross, Math.round(item.discountAmount * 100) / 100)
+          : 0;
+      const afterItem = Math.max(0, Math.round((gross - itemDisc) * 100) / 100);
+      const maxTotalDisc = getMaxItemDiscountAmount(
+        unitPrice,
+        item.quantity,
+        item.product.purchasePrice
+      );
+      const minLine = Math.max(0, Math.round((gross - maxTotalDisc) * 100) / 100);
+      return sum + Math.max(0, Math.round((afterItem - minLine) * 100) / 100);
+    }, 0);
+    return Math.round(total * 100) / 100;
+  }, [cart]);
+
+  const orderDiscountExceedsFloor =
+    cart.length > 0 && discountAmount > totalOrderDiscountHeadroom + 0.001;
+
   const payableTotal = useMemo(() => {
     return Math.max(0, Math.round((netAfterItemDiscounts - discountAmount) * 100) / 100);
   }, [netAfterItemDiscounts, discountAmount]);
@@ -552,13 +590,18 @@ export function PosWorkspace({
             text: `"${item.product.name}" üzrə maksimum stok (${item.product.quantity} ${item.product.unit}) keçilə bilməz.`,
           });
         }
-        const gross =
-          Math.round(clamped * getCartItemUnitPrice(item) * 100) / 100;
+        const unitPrice = getCartItemUnitPrice(item);
+        const gross = Math.round(clamped * unitPrice * 100) / 100;
+        const maxDisc = getMaxItemDiscountAmount(
+          unitPrice,
+          clamped,
+          item.product.purchasePrice
+        );
         const clampedDiscount =
           typeof item.discountPercent === 'number' && item.discountPercent > 0
-            ? Math.min(gross, Math.round(gross * item.discountPercent) / 100)
+            ? Math.min(maxDisc, gross, Math.round(gross * item.discountPercent) / 100)
             : typeof item.discountAmount === 'number' && item.discountAmount > 0
-            ? Math.min(gross, Math.round(item.discountAmount * 100) / 100)
+            ? Math.min(maxDisc, gross, Math.round(item.discountAmount * 100) / 100)
             : undefined;
         return {
           ...item,
@@ -608,10 +651,24 @@ export function PosWorkspace({
       return;
     }
 
-    const gross =
-      Math.round(targetItem.quantity * getCartItemUnitPrice(targetItem) * 100) / 100;
+    const unitPrice = getCartItemUnitPrice(targetItem);
+    const gross = Math.round(targetItem.quantity * unitPrice * 100) / 100;
     const clampedPct = Math.min(100, Math.max(0, Math.round(percent * 100) / 100));
     const applied = Math.min(gross, Math.round(gross * clampedPct) / 100);
+    const maxDisc = getMaxItemDiscountAmount(
+      unitPrice,
+      targetItem.quantity,
+      targetItem.product.purchasePrice
+    );
+    const minUnit = getMinAllowedSalePrice(targetItem.product.purchasePrice);
+
+    if (applied > maxDisc + 0.001) {
+      setStatusBanner({
+        tone: 'err',
+        text: `"${targetItem.product.name}" üçün endirim maya dəyərinin +10%-dən (${minUnit?.toFixed(2) ?? '0.00'} AZN/vahid) aşağı ola bilməz. Maksimum endirim: ${maxDisc.toFixed(2)} AZN.`,
+      });
+      return;
+    }
 
     setCart((prev) =>
       prev.map((item) =>
@@ -642,8 +699,14 @@ export function PosWorkspace({
     const targetItem = cart.find((i) => i.product.id === productId);
     if (!targetItem) return;
 
-    const gross =
-      Math.round(targetItem.quantity * getCartItemUnitPrice(targetItem) * 100) / 100;
+    const unitPrice = getCartItemUnitPrice(targetItem);
+    const gross = Math.round(targetItem.quantity * unitPrice * 100) / 100;
+    const maxDisc = getMaxItemDiscountAmount(
+      unitPrice,
+      targetItem.quantity,
+      targetItem.product.purchasePrice
+    );
+    const minUnit = getMinAllowedSalePrice(targetItem.product.purchasePrice);
     const mode = itemDiscountModes[productId] ?? 'percent';
     const rawStr = (itemDiscountDrafts[productId] ?? '').trim();
     if (!rawStr) {
@@ -663,6 +726,13 @@ export function PosWorkspace({
     if (mode === 'percent') {
       const clampedPct = Math.min(100, Math.round(val * 100) / 100);
       const applied = Math.min(gross, Math.round(gross * clampedPct) / 100);
+      if (applied > maxDisc + 0.001) {
+        setStatusBanner({
+          tone: 'err',
+          text: `"${targetItem.product.name}" üçün endirim maya dəyərinin +10%-dən (${minUnit?.toFixed(2) ?? '0.00'} AZN/vahid) aşağı ola bilməz. Maksimum endirim: ${maxDisc.toFixed(2)} AZN.`,
+        });
+        return;
+      }
       setCart((prev) =>
         prev.map((item) =>
           item.product.id === productId
@@ -689,6 +759,13 @@ export function PosWorkspace({
     }
 
     const applied = Math.min(gross, Math.round(val * 100) / 100);
+    if (applied > maxDisc + 0.001) {
+      setStatusBanner({
+        tone: 'err',
+        text: `"${targetItem.product.name}" üçün endirim maya dəyərinin +10%-dən (${minUnit?.toFixed(2) ?? '0.00'} AZN/vahid) aşağı ola bilməz. Maksimum endirim: ${maxDisc.toFixed(2)} AZN.`,
+      });
+      return;
+    }
     setCart((prev) =>
       prev.map((item) =>
         item.product.id === productId
@@ -805,6 +882,33 @@ export function PosWorkspace({
         });
         return;
       }
+
+      const unitPrice = getCartItemUnitPrice(item);
+      const maxDisc = getMaxItemDiscountAmount(
+        unitPrice,
+        item.quantity,
+        item.product.purchasePrice
+      );
+      const itemDisc =
+        typeof item.discountAmount === 'number' && item.discountAmount > 0
+          ? Math.round(item.discountAmount * 100) / 100
+          : 0;
+      if (itemDisc > maxDisc + 0.001) {
+        const minUnit = getMinAllowedSalePrice(item.product.purchasePrice);
+        setStatusBanner({
+          tone: 'err',
+          text: `"${item.product.name}" üçün endirim maya dəyərinin +10%-dən (${minUnit?.toFixed(2) ?? '0.00'} AZN/vahid) aşağıdır.`,
+        });
+        return;
+      }
+    }
+
+    if (orderDiscountExceedsFloor) {
+      setStatusBanner({
+        tone: 'err',
+        text: `Ümumi endirim maya dəyərinin +10%-dən aşağı düşür. Maksimum əlavə endirim: ${totalOrderDiscountHeadroom.toFixed(2)} AZN.`,
+      });
+      return;
     }
 
     if (
@@ -870,6 +974,8 @@ export function PosWorkspace({
     parsedCashReceived,
     payableTotal,
     discountAmount,
+    orderDiscountExceedsFloor,
+    totalOrderDiscountHeadroom,
     onConfirmCheckout,
     onOpenReceiptPreview,
     receiptSettings.paperWidth,
@@ -1708,10 +1814,22 @@ export function PosWorkspace({
                         onClick={() => {
                           if (active) {
                             setDiscountInput('');
-                          } else {
-                            setDiscountMode('percent');
-                            setDiscountInput(String(pct));
+                            return;
                           }
+                          const requested =
+                            Math.round(netAfterItemDiscounts * pct) / 100;
+                          if (
+                            cart.length > 0 &&
+                            requested > totalOrderDiscountHeadroom + 0.001
+                          ) {
+                            setStatusBanner({
+                              tone: 'err',
+                              text: `${pct}% endirim maya dəyərinin +10%-dən aşağı düşür. Maksimum əlavə endirim: ${totalOrderDiscountHeadroom.toFixed(2)} AZN.`,
+                            });
+                            return;
+                          }
+                          setDiscountMode('percent');
+                          setDiscountInput(String(pct));
                         }}
                         className={`px-2.5 py-1 text-xs font-bold rounded-md border transition-colors cursor-pointer ${
                           active
@@ -1725,11 +1843,23 @@ export function PosWorkspace({
                   })}
                 </div>
                 {discountAmount > 0 ? (
-                  <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                  <span
+                    className={`text-xs font-mono font-bold ${
+                      orderDiscountExceedsFloor
+                        ? 'text-red-600 dark:text-red-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
                     -{discountAmount.toFixed(2)} AZN
                   </span>
                 ) : null}
               </div>
+              {orderDiscountExceedsFloor ? (
+                <p className="text-[11px] font-semibold text-red-600 dark:text-red-400">
+                  Maya dəyəri + 10% həddindən aşağı düşür. Maksimum əlavə endirim:{' '}
+                  {totalOrderDiscountHeadroom.toFixed(2)} AZN
+                </p>
+              ) : null}
             </div>
 
             <div className="px-4 py-3.5 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/40">

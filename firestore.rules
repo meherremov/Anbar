@@ -62,6 +62,10 @@ service cloud.firestore {
       return (val is int || val is float) && val > 0 && val <= 100000000;
     }
 
+    function isValidBoundedSignedNumber(val) {
+      return (val is int || val is float) && val >= -100000000 && val <= 100000000;
+    }
+
     function isValidOptionalNonNegativeNumber(data, key) {
       return !(key in data) || isValidNonNegativeNumber(data[key]);
     }
@@ -342,6 +346,115 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/debts/$(debtId)).data.ownerId == request.auth.uid;
     }
 
+    function isValidStocktake(data) {
+      return data.keys().hasAll([
+          'title',
+          'scope',
+          'appliedToInventory',
+          'countedProductCount',
+          'matchedCount',
+          'shortageCount',
+          'surplusCount',
+          'shortageUnits',
+          'surplusUnits',
+          'shortageValue',
+          'surplusValue',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title',
+          'scope',
+          'appliedToInventory',
+          'countedProductCount',
+          'matchedCount',
+          'shortageCount',
+          'surplusCount',
+          'shortageUnits',
+          'surplusUnits',
+          'shortageValue',
+          'surplusValue',
+          'notes',
+          'createdByEmail',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.scope in ['full', 'counted_only']
+        && data.appliedToInventory is bool
+        && isValidNonNegativeNumber(data.countedProductCount)
+        && isValidNonNegativeNumber(data.matchedCount)
+        && isValidNonNegativeNumber(data.shortageCount)
+        && isValidNonNegativeNumber(data.surplusCount)
+        && isValidNonNegativeNumber(data.shortageUnits)
+        && isValidNonNegativeNumber(data.surplusUnits)
+        && isValidNonNegativeNumber(data.shortageValue)
+        && isValidNonNegativeNumber(data.surplusValue)
+        && isValidOptionalString(data, 'notes', 500)
+        && isValidOptionalString(data, 'createdByEmail', 160)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStocktakeItem(data) {
+      return data.keys().hasAll([
+          'stocktakeId',
+          'ownerId',
+          'productId',
+          'productName',
+          'barcode',
+          'category',
+          'unit',
+          'systemQty',
+          'countedQty',
+          'diffQty',
+          'unitPrice',
+          'diffValue',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'stocktakeId',
+          'ownerId',
+          'productId',
+          'productName',
+          'barcode',
+          'category',
+          'unit',
+          'systemQty',
+          'countedQty',
+          'diffQty',
+          'unitCost',
+          'unitPrice',
+          'diffValue',
+          'createdAt'
+        ])
+        && isValidId(data.stocktakeId)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
+        && data.barcode is string && data.barcode.size() >= 1 && data.barcode.size() <= 64
+        && data.barcode.matches('^[A-Za-z0-9_\\-\\.\\/\\+:=\\?&%# ]+$')
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24
+        && isValidNonNegativeNumber(data.systemQty)
+        && isValidNonNegativeNumber(data.countedQty)
+        && isValidBoundedSignedNumber(data.diffQty)
+        && isValidOptionalNonNegativeNumber(data, 'unitCost')
+        && isValidNonNegativeNumber(data.unitPrice)
+        && isValidBoundedSignedNumber(data.diffValue)
+        && data.createdAt is timestamp;
+    }
+
+    function isStocktakeOwner(stocktakeId) {
+      return exists(/databases/$(database)/documents/stocktakes/$(stocktakeId))
+        && get(/databases/$(database)/documents/stocktakes/$(stocktakeId)).data.ownerId == request.auth.uid;
+    }
+
     // --- Collection: /authorized_users/{emailId} ---
     match /authorized_users/{emailId} {
       // Users can check only their own email record; admin can read any allowlist entry
@@ -392,7 +505,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Quick stock quantity adjustment, sale deduction, or return restoration
+          // Action 1: Quick stock quantity adjustment, stocktake reconciliation, sale deduction, or return restoration
           incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt'])
           ||
           // Action 2: Full or partial product & barcode edit
@@ -470,6 +583,15 @@ service cloud.firestore {
         && !('returnedAt' in incoming())
         && exists(/databases/$(database)/documents/products/$(incoming().productId))
         && get(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == request.auth.uid
+        && (
+          !('purchasePrice' in incoming())
+          || incoming().purchasePrice <= 0
+          || (
+            (!('discountAmount' in incoming()) || incoming().discountAmount == 0)
+            && incoming().unitPrice >= get(/databases/$(database)/documents/products/$(incoming().productId)).data.salePrice
+          )
+          || incoming().totalAmount >= (incoming().quantity * incoming().purchasePrice * 1.1) - 0.02
+        )
         && getAfter(/databases/$(database)/documents/products/$(incoming().productId)).data.updatedAt == request.time
         && getAfter(/databases/$(database)/documents/products/$(incoming().productId)).data.quantity <= get(/databases/$(database)/documents/products/$(incoming().productId)).data.quantity;
 
@@ -479,6 +601,7 @@ service cloud.firestore {
         && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().soldAt == existing().soldAt
+        && request.time <= existing().soldAt + duration.value(14, 'd')
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'returnedQuantity',
           'returnedAmount',
@@ -638,6 +761,70 @@ service cloud.firestore {
           && (
             !exists(/databases/$(database)/documents/debts/$(debtId))
             || get(/databases/$(database)/documents/debts/$(debtId)).data.ownerId == request.auth.uid
+          );
+      }
+    }
+
+    // --- Collection: /stocktakes/{stocktakeId} (Warehouse physical counts isolated per user) ---
+    match /stocktakes/{stocktakeId} {
+      allow get: if isAuthorizedStoreUser()
+        && isValidId(stocktakeId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isAuthorizedStoreUser()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isAuthorizedStoreUser()
+        && isValidId(stocktakeId)
+        && isValidStocktake(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedStoreUser()
+        && isValidId(stocktakeId)
+        && isValidStocktake(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+
+      allow delete: if isAuthorizedStoreUser()
+        && isValidId(stocktakeId)
+        && existing().ownerId == request.auth.uid;
+
+      match /items/{itemId} {
+        allow get: if isAuthorizedStoreUser()
+          && isValidId(stocktakeId)
+          && isValidId(itemId)
+          && existing().ownerId == request.auth.uid
+          && isStocktakeOwner(stocktakeId);
+
+        allow list: if isAuthorizedStoreUser()
+          && isValidId(stocktakeId)
+          && existing().ownerId == request.auth.uid
+          && isStocktakeOwner(stocktakeId);
+
+        allow create: if isAuthorizedStoreUser()
+          && isValidId(stocktakeId)
+          && isValidId(itemId)
+          && isValidStocktakeItem(incoming())
+          && incoming().stocktakeId == stocktakeId
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/stocktakes/$(stocktakeId))
+          && getAfter(/databases/$(database)/documents/stocktakes/$(stocktakeId)).data.ownerId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/stocktakes/$(stocktakeId)).data.updatedAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isAuthorizedStoreUser()
+          && isValidId(stocktakeId)
+          && isValidId(itemId)
+          && existing().ownerId == request.auth.uid
+          && (
+            !exists(/databases/$(database)/documents/stocktakes/$(stocktakeId))
+            || get(/databases/$(database)/documents/stocktakes/$(stocktakeId)).data.ownerId == request.auth.uid
           );
       }
     }

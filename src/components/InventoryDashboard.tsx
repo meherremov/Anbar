@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   Clock,
   FolderOpen,
   Home,
@@ -62,6 +63,8 @@ import {
   type SortOption,
   type StationeryIconId,
   type StockFilter,
+  type StocktakeItemRecord,
+  type StocktakeRecord,
 } from '../types/inventory';
 import type { AppTheme } from '../utils/theme';
 import { AuthorizedUsersPanel } from './AuthorizedUsersPanel';
@@ -72,10 +75,12 @@ import { ProductThumb } from './ProductThumb';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SalesReportModule } from './SalesReportModule';
 import { SettingsPanel } from './SettingsPanel';
+import { StocktakeModule, type SaveStocktakePayload } from './StocktakeModule';
 
 interface InventoryDashboardProps {
   activeView: ActiveView;
   onChangeActiveView: (view: ActiveView) => void;
+  userUid: string;
   userEmail: string;
   isAdmin: boolean;
   theme: AppTheme;
@@ -84,6 +89,7 @@ interface InventoryDashboardProps {
   customCategories: CategoryItem[];
   sales: SaleRecord[];
   debts: DebtRecord[];
+  stocktakes: StocktakeRecord[];
   authorizedUsers: AuthorizedUser[];
   receiptSettings: ReceiptSettings;
   screenLockSettings: ScreenLockSettings;
@@ -92,12 +98,17 @@ interface InventoryDashboardProps {
   hasBlockingModal: boolean;
   externalSearch?: { seq: number; code: string } | null;
   externalPosScan?: { seq: number; scan: BarcodeScanResult } | null;
+  externalStocktakeScan?: { seq: number; scan: BarcodeScanResult } | null;
+  lastCreatedStocktakeProduct?: { seq: number; product: Product } | null;
   onSignOut: () => void;
   onLockNow: () => void;
   onOpenPinSetup: () => void;
   onOpenNewProduct: () => void;
   onOpenEditProduct: (product: Product) => void;
-  onOpenQuickScanner: (tab: 'camera' | 'gallery', target?: 'lookup' | 'pos') => void;
+  onOpenQuickScanner: (
+    tab: 'camera' | 'gallery',
+    target?: 'lookup' | 'pos' | 'stocktake'
+  ) => void;
   onOpenSale: () => void;
   onOpenReturnModal: (sale?: SaleRecord) => void;
   onConfirmCheckout: (
@@ -109,6 +120,7 @@ interface InventoryDashboardProps {
     }
   ) => Promise<ReceiptData>;
   onCreateMissingProductFromPos: (scan?: BarcodeScanResult) => void;
+  onCreateMissingProductFromStocktake: (scan?: BarcodeScanResult) => void;
   onOpenReceiptPreview: (receipt: ReceiptData) => void;
   onQuickAdjustQuantity: (product: Product, delta: number) => Promise<void>;
   onRequestDeleteProduct: (product: Product) => void;
@@ -135,6 +147,9 @@ interface InventoryDashboardProps {
     debtId: string,
     onUpdate: (items: DebtTransaction[]) => void
   ) => () => void;
+  onSaveStocktake: (payload: SaveStocktakePayload) => Promise<void>;
+  onFetchStocktakeItems: (stocktakeId: string) => Promise<StocktakeItemRecord[]>;
+  onRequestDeleteStocktake: (stocktake: StocktakeRecord) => void;
   onAddAuthorizedUser: (email: string, label?: string) => Promise<void>;
   onRequestDeleteAuthorizedUser: (authUser: AuthorizedUser) => void;
 }
@@ -218,6 +233,7 @@ function getRecordTimestampMs(
 export function InventoryDashboard({
   activeView,
   onChangeActiveView,
+  userUid,
   userEmail,
   isAdmin,
   theme,
@@ -226,6 +242,7 @@ export function InventoryDashboard({
   customCategories,
   sales,
   debts,
+  stocktakes,
   authorizedUsers,
   receiptSettings,
   screenLockSettings,
@@ -234,6 +251,8 @@ export function InventoryDashboard({
   hasBlockingModal,
   externalSearch,
   externalPosScan,
+  externalStocktakeScan,
+  lastCreatedStocktakeProduct,
   onSignOut,
   onLockNow,
   onOpenPinSetup,
@@ -244,6 +263,7 @@ export function InventoryDashboard({
   onOpenReturnModal,
   onConfirmCheckout,
   onCreateMissingProductFromPos,
+  onCreateMissingProductFromStocktake,
   onOpenReceiptPreview,
   onQuickAdjustQuantity,
   onRequestDeleteProduct,
@@ -259,6 +279,9 @@ export function InventoryDashboard({
   onRecordDebtTransaction,
   onRequestDeleteDebt,
   onSubscribeDebtHistory,
+  onSaveStocktake,
+  onFetchStocktakeItems,
+  onRequestDeleteStocktake,
   onAddAuthorizedUser,
   onRequestDeleteAuthorizedUser,
 }: InventoryDashboardProps) {
@@ -565,6 +588,12 @@ export function InventoryDashboard({
           subtitle: 'Dəftərxana bölmələrini yaradın və idarə edin',
           Icon: FolderOpen,
         };
+      case 'stocktake':
+        return {
+          title: 'Anbar Sayımı',
+          subtitle: 'Barkodla fiziki sayım, kəsir və artıq məhsulların hesablanması',
+          Icon: ClipboardCheck,
+        };
       case 'sales':
         return {
           title: 'Günlük Satışlar və Mənfəət',
@@ -760,6 +789,26 @@ export function InventoryDashboard({
             </div>
           ) : null}
         </div>
+
+        <button
+          type="button"
+          onClick={() => handleNavSelect('stocktake')}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+            activeView === 'stocktake'
+              ? 'bg-[#1D72F3] text-white shadow-sm'
+              : 'text-slate-200 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <ClipboardCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">Sayım</span>
+          </span>
+          {stocktakes.length > 0 ? (
+            <span className="font-mono tabular-nums text-xs opacity-75">
+              {stocktakes.length}
+            </span>
+          ) : null}
+        </button>
 
         {/* Expandable Hesabatlar Group */}
         <div>
@@ -1152,6 +1201,22 @@ export function InventoryDashboard({
               onRequestDeleteDebt={onRequestDeleteDebt}
               onSubscribeDebtHistory={onSubscribeDebtHistory}
             />
+          ) : activeView === 'stocktake' ? (
+            <StocktakeModule
+              products={products}
+              categories={allCategoryNames}
+              stocktakes={stocktakes}
+              loading={loading}
+              userUid={userUid}
+              hasBlockingModal={hasBlockingModal}
+              externalScan={externalStocktakeScan}
+              lastCreatedProduct={lastCreatedStocktakeProduct}
+              onOpenScanner={(tab) => onOpenQuickScanner(tab, 'stocktake')}
+              onCreateMissingProduct={onCreateMissingProductFromStocktake}
+              onSaveStocktake={onSaveStocktake}
+              onFetchStocktakeItems={onFetchStocktakeItems}
+              onRequestDeleteStocktake={onRequestDeleteStocktake}
+            />
           ) : activeView === 'categories' ? (
             <section className="space-y-6">
               <div className="bg-white dark:bg-[#131C31] border border-slate-200/90 dark:border-slate-800 rounded-xl p-5 shadow-xs">
@@ -1260,6 +1325,14 @@ export function InventoryDashboard({
                   >
                     <Package className="w-4 h-4" />
                     <span>Anbar siyahısı</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavSelect('stocktake')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                  >
+                    <ClipboardCheck className="w-4 h-4" />
+                    <span>Anbar Sayımı</span>
                   </button>
                   <button
                     type="button"
