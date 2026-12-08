@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   Clock,
   FolderOpen,
+  Globe,
   Home,
   ImagePlus,
   Lock,
@@ -56,6 +57,9 @@ import {
   type DebtTransaction,
   type PaymentMethod,
   type Product,
+  type PublicOrder,
+  type PublicOrderStatus,
+  type PublicProduct,
   type ReceiptData,
   type ReceiptSettings,
   type SaleRecord,
@@ -65,6 +69,7 @@ import {
   type StockFilter,
   type StocktakeItemRecord,
   type StocktakeRecord,
+  type StorefrontMeta,
 } from '../types/inventory';
 import type { AppTheme } from '../utils/theme';
 import { AuthorizedUsersPanel } from './AuthorizedUsersPanel';
@@ -76,6 +81,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { SalesReportModule } from './SalesReportModule';
 import { SettingsPanel } from './SettingsPanel';
 import { StocktakeModule, type SaveStocktakePayload } from './StocktakeModule';
+import { StorefrontManagerModule } from './StorefrontManagerModule';
 
 interface InventoryDashboardProps {
   activeView: ActiveView;
@@ -152,6 +158,23 @@ interface InventoryDashboardProps {
   onRequestDeleteStocktake: (stocktake: StocktakeRecord) => void;
   onAddAuthorizedUser: (email: string, label?: string) => Promise<void>;
   onRequestDeleteAuthorizedUser: (authUser: AuthorizedUser) => void;
+  publicProducts: PublicProduct[];
+  publicOrders: PublicOrder[];
+  storefrontMeta: StorefrontMeta;
+  onOpenPublicSite: () => void;
+  onSyncAllToStorefront: () => Promise<void>;
+  onSaveStorefrontMeta: (
+    next: Omit<StorefrontMeta, 'ownerId' | 'updatedAt'>
+  ) => Promise<void>;
+  onTogglePublicProductVisibility: (
+    product: Product,
+    nextVisible: boolean
+  ) => Promise<void>;
+  onUpdatePublicOrderStatus: (
+    orderId: string,
+    status: PublicOrderStatus
+  ) => Promise<void>;
+  onRequestDeletePublicOrder: (order: PublicOrder) => void;
 }
 
 function getStockStatus(product: Product): {
@@ -284,6 +307,15 @@ export function InventoryDashboard({
   onRequestDeleteStocktake,
   onAddAuthorizedUser,
   onRequestDeleteAuthorizedUser,
+  publicProducts,
+  publicOrders,
+  storefrontMeta,
+  onOpenPublicSite,
+  onSyncAllToStorefront,
+  onSaveStorefrontMeta,
+  onTogglePublicProductVisibility,
+  onUpdatePublicOrderStatus,
+  onRequestDeletePublicOrder,
 }: InventoryDashboardProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
@@ -609,6 +641,12 @@ export function InventoryDashboard({
           subtitle: 'Müştəri borcları (alacaqlar) və şirkətlərə olan ödəniş öhdəlikləri',
           Icon: Wallet,
         };
+      case 'storefront':
+        return {
+          title: 'Onlayn Sayt (/sayt)',
+          subtitle: 'İctimai vitrin, məhsul görünürlüyü və onlayn sifarişlərin idarəsi',
+          Icon: Globe,
+        };
       case 'users':
         return {
           title: 'İstifadəçilər',
@@ -922,6 +960,26 @@ export function InventoryDashboard({
           ) : null}
         </div>
 
+        <button
+          type="button"
+          onClick={() => handleNavSelect('storefront')}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+            activeView === 'storefront'
+              ? 'bg-[#1D72F3] text-white shadow-sm'
+              : 'text-slate-200 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <Globe className="w-4 h-4 shrink-0" />
+            <span className="truncate">Onlayn Sayt (/sayt)</span>
+          </span>
+          {publicOrders.filter((o) => o.status === 'new').length > 0 ? (
+            <span className="font-mono tabular-nums text-xs text-amber-300 font-bold">
+              {publicOrders.filter((o) => o.status === 'new').length}
+            </span>
+          ) : null}
+        </button>
+
         {isAdmin ? (
           <button
             type="button"
@@ -1034,8 +1092,18 @@ export function InventoryDashboard({
             </div>
           </div>
 
-          {/* Right: Install PWA, Lock Screen, Live Date, Live Clock, User Profile Dropdown */}
+          {/* Right: Storefront link, Install PWA, Lock Screen, Live Date, Live Clock, User Profile Dropdown */}
           <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenPublicSite}
+              title="Müştəri vitrinini aç (/sayt)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold text-blue-700 dark:text-blue-300 transition-colors cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">/sayt</span>
+            </button>
+
             <PWAInstallButton />
 
             <button
@@ -1216,6 +1284,19 @@ export function InventoryDashboard({
               onSaveStocktake={onSaveStocktake}
               onFetchStocktakeItems={onFetchStocktakeItems}
               onRequestDeleteStocktake={onRequestDeleteStocktake}
+            />
+          ) : activeView === 'storefront' ? (
+            <StorefrontManagerModule
+              products={products}
+              publicProducts={publicProducts}
+              publicOrders={publicOrders}
+              storefrontMeta={storefrontMeta}
+              onOpenPublicSite={onOpenPublicSite}
+              onSyncAllToStorefront={onSyncAllToStorefront}
+              onSaveStorefrontMeta={onSaveStorefrontMeta}
+              onTogglePublicProductVisibility={onTogglePublicProductVisibility}
+              onUpdatePublicOrderStatus={onUpdatePublicOrderStatus}
+              onRequestDeletePublicOrder={onRequestDeletePublicOrder}
             />
           ) : activeView === 'categories' ? (
             <section className="space-y-6">

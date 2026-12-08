@@ -6,6 +6,7 @@ import {
   doc,
   getDocFromCache,
   getDocs,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -27,6 +28,7 @@ import { InventoryDashboard } from './components/InventoryDashboard';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PinSetupModal } from './components/PinSetupModal';
 import { ProductDrawer } from './components/ProductDrawer';
+import { PublicStorefront } from './components/PublicStorefront';
 import { ReceiptPreviewModal } from './components/ReceiptPreviewModal';
 import { ReceiptSettingsModal } from './components/ReceiptSettingsModal';
 import { ReturnSaleModal } from './components/ReturnSaleModal';
@@ -44,12 +46,14 @@ import {
 import {
   DEFAULT_RECEIPT_SETTINGS,
   DEFAULT_SCREEN_LOCK_SETTINGS,
+  DEFAULT_STOREFRONT_META,
   getMaxItemDiscountAmount,
   getMinAllowedSalePrice,
   isSaleWithinReturnWindow,
   RETURN_WINDOW_DAYS,
   sanitizeReceiptSettings,
   STOCKTAKE_LIMITS,
+  STOREFRONT_LIMITS,
   type ActiveView,
   type AuthorizedUser,
   type BarcodeScanResult,
@@ -59,6 +63,10 @@ import {
   type DebtTransaction,
   type PaymentMethod,
   type Product,
+  type PublicOrder,
+  type PublicOrderItem,
+  type PublicOrderStatus,
+  type PublicProduct,
   type ReceiptData,
   type ReceiptLineItem,
   type ReceiptSettings,
@@ -67,11 +75,57 @@ import {
   type StationeryIconId,
   type StocktakeItemRecord,
   type StocktakeRecord,
+  type StorefrontMeta,
 } from './types/inventory';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  getCurrentAppRoute,
+  navigateAppRoute,
+  restoreRedirectedRouteIfNeeded,
+  subscribeAppRoute,
+  type AppRoute,
+} from './utils/appRoute';
 import type { ValidatedProductPayload } from './utils/barcodeDecoder';
 import { isValidStationeryIconId } from './utils/stationeryAssets';
 import { useAppTheme } from './utils/theme';
+
+restoreRedirectedRouteIfNeeded();
+
+function buildPublicProductPayload(
+  source: {
+    id: string;
+    name: string;
+    category: string;
+    brand?: string;
+    unit: string;
+    salePrice: number;
+    quantity: number;
+    icon?: StationeryIconId;
+  },
+  visible: boolean,
+  ownerId: string
+): Record<string, unknown> {
+  const stockQty = Math.max(0, Math.round(source.quantity * 100) / 100);
+  const payload: Record<string, unknown> = {
+    productId: source.id,
+    name: source.name.trim().slice(0, 160),
+    category: (source.category.trim() || 'Digər').slice(0, 64),
+    unit: (source.unit.trim() || 'ədəd').slice(0, 24),
+    salePrice: Math.max(0, Math.round(source.salePrice * 100) / 100),
+    stockQuantity: stockQty,
+    inStock: stockQty > 0,
+    visible,
+    ownerId,
+    updatedAt: serverTimestamp(),
+  };
+  if (source.brand && source.brand.trim()) {
+    payload.brand = source.brand.trim().slice(0, 80);
+  }
+  if (source.icon && isValidStationeryIconId(source.icon)) {
+    payload.icon = source.icon;
+  }
+  return payload;
+}
 
 const ALLOWLIST_CACHE_PREFIX = 'ofis_anbari_allowlist_';
 const SCREEN_LOCK_SESSION_PREFIX = 'ofis_anbari_screen_locked_';
@@ -147,6 +201,7 @@ function isNetworkOrOfflineError(error: unknown): boolean {
 
 function MainApp() {
   const { theme, toggleTheme } = useAppTheme();
+  const [appRoute, setAppRoute] = useState<AppRoute>(() => getCurrentAppRoute());
   const isOnline = useOnlineStatus();
   const wasOfflineRef = useRef<boolean>(false);
   const [user, setUser] = useState<User | null>(null);
@@ -159,6 +214,22 @@ function MainApp() {
   const [products, setProducts] = useState<Product[]>([]);
   const productsRef = useRef<Product[]>(products);
   productsRef.current = products;
+  const [publicProducts, setPublicProducts] = useState<PublicProduct[]>([]);
+  const publicProductsRef = useRef<PublicProduct[]>(publicProducts);
+  publicProductsRef.current = publicProducts;
+  const [publicOrders, setPublicOrders] = useState<PublicOrder[]>([]);
+  const [storefrontMeta, setStorefrontMeta] = useState<StorefrontMeta>({
+    ...DEFAULT_STOREFRONT_META,
+    ownerId: '',
+  });
+  const storefrontMetaRef = useRef<StorefrontMeta>(storefrontMeta);
+  storefrontMetaRef.current = storefrontMeta;
+  const [storefrontLoaded, setStorefrontLoaded] = useState<{
+    products: boolean;
+    meta: boolean;
+  }>({ products: false, meta: false });
+  const autoSeededStorefrontRef = useRef<boolean>(false);
+
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const salesRef = useRef<SaleRecord[]>(sales);
@@ -244,6 +315,8 @@ function MainApp() {
   const [deleteTargetStocktake, setDeleteTargetStocktake] =
     useState<StocktakeRecord | null>(null);
   const [deleteTargetAuthUser, setDeleteTargetAuthUser] = useState<AuthorizedUser | null>(null);
+  const [deleteTargetPublicOrder, setDeleteTargetPublicOrder] =
+    useState<PublicOrder | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
 
   const showNotice = useCallback((message: string) => {
@@ -251,6 +324,10 @@ function MainApp() {
     window.setTimeout(() => {
       setSyncNotice((prev) => (prev === message ? null : prev));
     }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return subscribeAppRoute(setAppRoute);
   }, []);
 
   useEffect(() => {
@@ -354,8 +431,19 @@ function MainApp() {
     Boolean(user) && Boolean(user?.emailVerified) && (isAdmin || isAllowlistedUser);
 
   useEffect(() => {
-    if (!authReady || !accessChecked || !isAuthorizedStoreUser || !user) {
+    if (
+      appRoute !== 'panel' ||
+      !authReady ||
+      !accessChecked ||
+      !isAuthorizedStoreUser ||
+      !user
+    ) {
       setProducts([]);
+      setPublicProducts([]);
+      setPublicOrders([]);
+      setStorefrontMeta({ ...DEFAULT_STOREFRONT_META, ownerId: '' });
+      setStorefrontLoaded({ products: false, meta: false });
+      autoSeededStorefrontRef.current = false;
       setCategories([]);
       setSales([]);
       setDebts([]);
@@ -465,7 +553,8 @@ function MainApp() {
               data.paymentMethod === 'card' ||
               data.paymentMethod === 'c2c' ||
               data.paymentMethod === 'cash' ||
-              data.paymentMethod === 'mobile'
+              data.paymentMethod === 'mobile' ||
+              data.paymentMethod === 'transfer'
                 ? data.paymentMethod
                 : undefined,
             cashierEmail:
@@ -671,8 +760,154 @@ function MainApp() {
       }
     );
 
+    const publicProductsPath = 'public_products';
+    const publicProductsQuery = query(
+      collection(db, publicProductsPath),
+      where('ownerId', '==', user.uid)
+    );
+    const unsubPublicProducts = onSnapshot(
+      publicProductsQuery,
+      (snapshot) => {
+        const list: PublicProduct[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const stockQty =
+            typeof data.stockQuantity === 'number' ? data.stockQuantity : 0;
+          return {
+            id: d.id,
+            productId: String(data.productId || d.id),
+            name: String(data.name || ''),
+            category: String(data.category || 'Digər'),
+            brand: typeof data.brand === 'string' ? data.brand : undefined,
+            unit: String(data.unit || 'ədəd'),
+            salePrice: typeof data.salePrice === 'number' ? data.salePrice : 0,
+            stockQuantity: stockQty,
+            inStock:
+              typeof data.inStock === 'boolean' ? data.inStock : stockQty > 0,
+            icon: isValidStationeryIconId(data.icon) ? data.icon : undefined,
+            visible: typeof data.visible === 'boolean' ? data.visible : true,
+            ownerId: String(data.ownerId || ''),
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        setPublicProducts(list);
+        setStorefrontLoaded((prev) => ({ ...prev, products: true }));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, publicProductsPath);
+      }
+    );
+
+    const storefrontMetaPath = 'storefront_meta/main';
+    const unsubStorefrontMeta = onSnapshot(
+      doc(db, 'storefront_meta', 'main'),
+      (snap) => {
+        if (!snap.exists()) {
+          setStorefrontMeta({ ...DEFAULT_STOREFRONT_META, ownerId: '' });
+        } else {
+          const data = snap.data();
+          setStorefrontMeta({
+            storeName:
+              typeof data.storeName === 'string' && data.storeName.trim()
+                ? data.storeName.trim()
+                : DEFAULT_STOREFRONT_META.storeName,
+            subtitle:
+              typeof data.subtitle === 'string' && data.subtitle.trim()
+                ? data.subtitle.trim()
+                : DEFAULT_STOREFRONT_META.subtitle,
+            address: typeof data.address === 'string' ? data.address.trim() : '',
+            phone: typeof data.phone === 'string' ? data.phone.trim() : '',
+            whatsapp: typeof data.whatsapp === 'string' ? data.whatsapp.trim() : '',
+            workingHours:
+              typeof data.workingHours === 'string' && data.workingHours.trim()
+                ? data.workingHours.trim()
+                : DEFAULT_STOREFRONT_META.workingHours,
+            heroHeadline:
+              typeof data.heroHeadline === 'string' && data.heroHeadline.trim()
+                ? data.heroHeadline.trim()
+                : DEFAULT_STOREFRONT_META.heroHeadline,
+            heroSubtext:
+              typeof data.heroSubtext === 'string' && data.heroSubtext.trim()
+                ? data.heroSubtext.trim()
+                : DEFAULT_STOREFRONT_META.heroSubtext,
+            showOutOfStock: Boolean(data.showOutOfStock),
+            ownerId: String(data.ownerId || ''),
+            updatedAt: data.updatedAt || null,
+          });
+        }
+        setStorefrontLoaded((prev) => ({ ...prev, meta: true }));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, storefrontMetaPath);
+      }
+    );
+
+    const publicOrdersPath = 'public_orders';
+    const publicOrdersQuery = query(
+      collection(db, publicOrdersPath),
+      where('storeOwnerId', '==', user.uid),
+      limit(120)
+    );
+    const unsubPublicOrders = onSnapshot(
+      publicOrdersQuery,
+      (snapshot) => {
+        const list: PublicOrder[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const rawItems = Array.isArray(data.items)
+            ? (data.items as Array<Record<string, unknown>>)
+            : [];
+          const items: PublicOrderItem[] = rawItems.map((it) => ({
+            productId: String(it.productId || ''),
+            productName: String(it.productName || ''),
+            unit: String(it.unit || 'ədəd'),
+            quantity: typeof it.quantity === 'number' ? it.quantity : 0,
+            unitPrice: typeof it.unitPrice === 'number' ? it.unitPrice : 0,
+            lineTotal: typeof it.lineTotal === 'number' ? it.lineTotal : 0,
+          }));
+          const status: PublicOrderStatus =
+            data.status === 'preparing' ||
+            data.status === 'completed' ||
+            data.status === 'cancelled'
+              ? data.status
+              : 'new';
+          return {
+            id: d.id,
+            orderNumber: String(data.orderNumber || d.id),
+            storeOwnerId: String(data.storeOwnerId || ''),
+            customerName: String(data.customerName || ''),
+            customerPhone: String(data.customerPhone || ''),
+            deliveryAddress:
+              typeof data.deliveryAddress === 'string' && data.deliveryAddress
+                ? data.deliveryAddress
+                : undefined,
+            note:
+              typeof data.note === 'string' && data.note ? data.note : undefined,
+            items,
+            itemCount: typeof data.itemCount === 'number' ? data.itemCount : 0,
+            totalAmount:
+              typeof data.totalAmount === 'number' ? data.totalAmount : 0,
+            status,
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        list.sort((a, b) => {
+          const aMs = a.createdAt?.toMillis?.() ?? 0;
+          const bMs = b.createdAt?.toMillis?.() ?? 0;
+          if (aMs !== bMs) return bMs - aMs;
+          return b.id.localeCompare(a.id);
+        });
+        setPublicOrders(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, publicOrdersPath);
+      }
+    );
+
     return () => {
       unsubProducts();
+      unsubPublicProducts();
+      unsubStorefrontMeta();
+      unsubPublicOrders();
       unsubCategories();
       unsubSales();
       unsubDebts();
@@ -680,7 +915,141 @@ function MainApp() {
       unsubReceiptSettings();
       if (unsubAuthUsers) unsubAuthUsers();
     };
-  }, [authReady, accessChecked, isAuthorizedStoreUser, isAdmin, user]);
+  }, [appRoute, authReady, accessChecked, isAuthorizedStoreUser, isAdmin, user]);
+
+  const syncProductsToPublicCatalog = useCallback(
+    async (
+      sourceProducts: Product[],
+      existingPublic: PublicProduct[],
+      ownerUid: string,
+      onlyDiff = true
+    ): Promise<number> => {
+      const existingMap = new Map(existingPublic.map((item) => [item.id, item]));
+      const toWrite: Array<{ id: string; payload: Record<string, unknown> }> = [];
+
+      for (const prod of sourceProducts) {
+        const currentPub = existingMap.get(prod.id);
+        const stockQty = Math.max(0, Math.round(prod.quantity * 100) / 100);
+        const salePrice = Math.max(0, Math.round(prod.salePrice * 100) / 100);
+        const brandVal = prod.brand?.trim() || undefined;
+        const iconVal = prod.icon;
+        const visible = currentPub ? currentPub.visible : true;
+
+        const needsUpdate =
+          !onlyDiff ||
+          !currentPub ||
+          currentPub.name !== prod.name.trim().slice(0, 160) ||
+          currentPub.category !== (prod.category.trim() || 'Digər').slice(0, 64) ||
+          (currentPub.brand || undefined) !== brandVal ||
+          currentPub.unit !== (prod.unit.trim() || 'ədəd').slice(0, 24) ||
+          Math.abs(currentPub.salePrice - salePrice) > 0.001 ||
+          Math.abs(currentPub.stockQuantity - stockQty) > 0.001 ||
+          currentPub.inStock !== (stockQty > 0) ||
+          currentPub.icon !== iconVal;
+
+        if (needsUpdate) {
+          toWrite.push({
+            id: prod.id,
+            payload: buildPublicProductPayload(prod, visible, ownerUid),
+          });
+        }
+      }
+
+      const CHUNK_SIZE = 420;
+      for (let i = 0; i < toWrite.length; i += CHUNK_SIZE) {
+        const slice = toWrite.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const item of slice) {
+          batch.set(doc(db, 'public_products', item.id), item.payload);
+        }
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.WRITE,
+          'public_products:sync'
+        );
+      }
+
+      return toWrite.length;
+    },
+    []
+  );
+
+  // Auto-seed storefront_meta/main and diff-sync warehouse catalog once per admin session
+  useEffect(() => {
+    if (
+      appRoute !== 'panel' ||
+      !isAuthorizedStoreUser ||
+      !user ||
+      dataLoading ||
+      !storefrontLoaded.products ||
+      !storefrontLoaded.meta ||
+      autoSeededStorefrontRef.current
+    ) {
+      return;
+    }
+
+    autoSeededStorefrontRef.current = true;
+
+    const runInitialSync = async () => {
+      try {
+        if (!storefrontMetaRef.current.ownerId) {
+          const rs = receiptSettingsRef.current;
+          const seedPayload: Record<string, unknown> = {
+            storeName: (rs.storeName || DEFAULT_STOREFRONT_META.storeName).slice(
+              0,
+              STOREFRONT_LIMITS.STORE_NAME_MAX
+            ),
+            subtitle: (rs.subtitle || DEFAULT_STOREFRONT_META.subtitle).slice(
+              0,
+              STOREFRONT_LIMITS.SUBTITLE_MAX
+            ),
+            heroHeadline: DEFAULT_STOREFRONT_META.heroHeadline,
+            heroSubtext: DEFAULT_STOREFRONT_META.heroSubtext,
+            workingHours: DEFAULT_STOREFRONT_META.workingHours,
+            showOutOfStock: false,
+            ownerId: user.uid,
+            updatedAt: serverTimestamp(),
+          };
+          if (rs.address?.trim()) {
+            seedPayload.address = rs.address
+              .trim()
+              .slice(0, STOREFRONT_LIMITS.ADDRESS_MAX);
+          }
+          if (rs.phone?.trim()) {
+            seedPayload.phone = rs.phone
+              .trim()
+              .slice(0, STOREFRONT_LIMITS.PHONE_MAX);
+          }
+          await runOfflineSafeWrite(
+            () => setDoc(doc(db, 'storefront_meta', 'main'), seedPayload),
+            OperationType.CREATE,
+            'storefront_meta/main'
+          );
+        }
+
+        if (productsRef.current.length > 0) {
+          await syncProductsToPublicCatalog(
+            productsRef.current,
+            publicProductsRef.current,
+            user.uid,
+            true
+          );
+        }
+      } catch (err) {
+        console.error('Initial storefront auto-sync skipped:', err);
+      }
+    };
+
+    void runInitialSync();
+  }, [
+    appRoute,
+    isAuthorizedStoreUser,
+    user,
+    dataLoading,
+    storefrontLoaded.products,
+    storefrontLoaded.meta,
+    syncProductsToPublicCatalog,
+  ]);
 
   const handleSignIn = async () => {
     setAuthError(null);
@@ -740,8 +1109,28 @@ function MainApp() {
       if (payload.shelfLocation) docData.shelfLocation = payload.shelfLocation;
       if (payload.notes) docData.notes = payload.notes;
 
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'products', productId), docData);
+      batch.set(
+        doc(db, 'public_products', productId),
+        buildPublicProductPayload(
+          {
+            id: productId,
+            name: payload.name,
+            category: payload.category,
+            brand: payload.brand,
+            unit: payload.unit,
+            salePrice: payload.salePrice,
+            quantity: payload.quantity,
+            icon: payload.icon,
+          },
+          true,
+          user.uid
+        )
+      );
+
       const mode = await runOfflineSafeWrite(
-        () => setDoc(doc(db, 'products', productId), docData),
+        () => batch.commit(),
         OperationType.CREATE,
         docPath
       );
@@ -802,8 +1191,31 @@ function MainApp() {
         updatedAt: serverTimestamp(),
       };
 
+      const existingPublic = publicProductsRef.current.find(
+        (p) => p.id === productId
+      );
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'products', productId), updateData);
+      batch.set(
+        doc(db, 'public_products', productId),
+        buildPublicProductPayload(
+          {
+            id: productId,
+            name: payload.name,
+            category: payload.category,
+            brand: payload.brand,
+            unit: payload.unit,
+            salePrice: payload.salePrice,
+            quantity: payload.quantity,
+            icon: payload.icon,
+          },
+          existingPublic ? existingPublic.visible : true,
+          user.uid
+        )
+      );
+
       const mode = await runOfflineSafeWrite(
-        () => updateDoc(doc(db, 'products', productId), updateData),
+        () => batch.commit(),
         OperationType.UPDATE,
         docPath
       );
@@ -820,12 +1232,26 @@ function MainApp() {
     async (product: Product, delta: number) => {
       const nextQty = Math.max(0, Math.round((product.quantity + delta) * 100) / 100);
       const docPath = `products/${product.id}`;
+      const existingPublic = publicProductsRef.current.find(
+        (p) => p.id === product.id
+      );
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'products', product.id), {
+        quantity: nextQty,
+        updatedAt: serverTimestamp(),
+      });
+      if (user) {
+        batch.set(
+          doc(db, 'public_products', product.id),
+          buildPublicProductPayload(
+            { ...product, quantity: nextQty },
+            existingPublic ? existingPublic.visible : true,
+            user.uid
+          )
+        );
+      }
       const mode = await runOfflineSafeWrite(
-        () =>
-          updateDoc(doc(db, 'products', product.id), {
-            quantity: nextQty,
-            updatedAt: serverTimestamp(),
-          }),
+        () => batch.commit(),
         OperationType.UPDATE,
         docPath
       );
@@ -835,7 +1261,7 @@ function MainApp() {
           : `${product.name}: stok yeniləndi (${nextQty} ${product.unit})`
       );
     },
-    [showNotice]
+    [user, showNotice]
   );
 
   const handleConfirmCheckout = useCallback(
@@ -1115,6 +1541,32 @@ function MainApp() {
             ? Math.round((options.cashReceived - totalAmount) * 100) / 100
             : undefined;
 
+        for (const entry of baseItems) {
+          const currentPub = publicProductsRef.current.find(
+            (p) => p.id === entry.productId
+          );
+          const localProd = productsRef.current.find(
+            (p) => p.id === entry.productId
+          );
+          batch.set(
+            doc(db, 'public_products', entry.productId),
+            buildPublicProductPayload(
+              {
+                id: entry.productId,
+                name: entry.productName,
+                category: entry.category,
+                brand: localProd?.brand,
+                unit: entry.unit,
+                salePrice: localProd?.salePrice ?? entry.unitPrice,
+                quantity: entry.nextQty,
+                icon: localProd?.icon,
+              },
+              currentPub ? currentPub.visible : true,
+              user.uid
+            )
+          );
+        }
+
         const commitMode = await runOfflineSafeWrite(
           () => batch.commit(),
           OperationType.WRITE,
@@ -1390,6 +1842,35 @@ function MainApp() {
             ? Math.round((options.cashReceived - totalAmount) * 100) / 100
             : undefined;
 
+        // Mirror updated stock quantities to sanitized public catalog
+        try {
+          const syncBatch = writeBatch(db);
+          for (const item of result.lineItems) {
+            const localProd = productsRef.current.find((p) => p.id === item.productId);
+            if (!localProd) continue;
+            const currentPub = publicProductsRef.current.find(
+              (p) => p.id === item.productId
+            );
+            const nextQty = Math.max(
+              0,
+              Math.round((localProd.quantity - item.quantity) * 100) / 100
+            );
+            syncBatch.set(
+              doc(db, 'public_products', localProd.id),
+              buildPublicProductPayload(
+                { ...localProd, quantity: nextQty },
+                currentPub ? currentPub.visible : true,
+                user.uid
+              )
+            );
+          }
+          void syncBatch.commit().catch((err) => {
+            console.error('Public catalog post-checkout sync error:', err);
+          });
+        } catch {
+          // Ignore non-critical storefront sync error
+        }
+
         showNotice(
           `Satış tamamlandı (${receiptNumber}) · ${result.lineItems.length} çeşid · ${totalAmount.toFixed(2)} AZN`
         );
@@ -1657,6 +2138,26 @@ function MainApp() {
 
           return { stockRestored };
         });
+
+        if (result.stockRestored) {
+          const localProd = productsRef.current.find((p) => p.id === sale.productId);
+          if (localProd) {
+            const currentPub = publicProductsRef.current.find(
+              (p) => p.id === localProd.id
+            );
+            const nextProdQty = Math.round((localProd.quantity + cleanQty) * 100) / 100;
+            void setDoc(
+              doc(db, 'public_products', localProd.id),
+              buildPublicProductPayload(
+                { ...localProd, quantity: nextProdQty },
+                currentPub ? currentPub.visible : true,
+                user.uid
+              )
+            ).catch((err) => {
+              console.error('Public catalog post-return sync error:', err);
+            });
+          }
+        }
 
         showNotice(
           result.stockRestored
@@ -2393,6 +2894,25 @@ function MainApp() {
         if (mode === 'offline') finalMode = 'offline';
       }
 
+      if (payload.applyToInventory) {
+        const updatedProducts = preparedItems
+          .filter((entry) => entry.shouldUpdateProduct && entry.liveProduct)
+          .map((entry) => ({
+            ...entry.liveProduct!,
+            quantity: entry.countedQty,
+          }));
+        if (updatedProducts.length > 0) {
+          void syncProductsToPublicCatalog(
+            updatedProducts,
+            publicProductsRef.current,
+            user.uid,
+            false
+          ).catch((err) => {
+            console.error('Public catalog stocktake sync error:', err);
+          });
+        }
+      }
+
       showNotice(
         finalMode === 'offline'
           ? 'Sayım oflayn yadda saxlanıldı (internet gələndə sinxronlaşacaq)'
@@ -2400,6 +2920,128 @@ function MainApp() {
           ? `Sayım tamamlandı və anbar qalıqları yeniləndi (${preparedItems.length} çeşid)`
           : `Sayım aktı yadda saxlanıldı (${preparedItems.length} çeşid)`
       );
+    },
+    [user, showNotice, syncProductsToPublicCatalog]
+  );
+
+  const handleSyncAllToStorefront = useCallback(async () => {
+    if (!user) return;
+    if (!storefrontMetaRef.current.ownerId) {
+      const rs = receiptSettingsRef.current;
+      const seedPayload: Record<string, unknown> = {
+        storeName: (rs.storeName || DEFAULT_STOREFRONT_META.storeName).slice(
+          0,
+          STOREFRONT_LIMITS.STORE_NAME_MAX
+        ),
+        subtitle: (rs.subtitle || DEFAULT_STOREFRONT_META.subtitle).slice(
+          0,
+          STOREFRONT_LIMITS.SUBTITLE_MAX
+        ),
+        heroHeadline: DEFAULT_STOREFRONT_META.heroHeadline,
+        heroSubtext: DEFAULT_STOREFRONT_META.heroSubtext,
+        workingHours: DEFAULT_STOREFRONT_META.workingHours,
+        showOutOfStock: false,
+        ownerId: user.uid,
+        updatedAt: serverTimestamp(),
+      };
+      if (rs.address?.trim()) {
+        seedPayload.address = rs.address
+          .trim()
+          .slice(0, STOREFRONT_LIMITS.ADDRESS_MAX);
+      }
+      if (rs.phone?.trim()) {
+        seedPayload.phone = rs.phone.trim().slice(0, STOREFRONT_LIMITS.PHONE_MAX);
+      }
+      await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), seedPayload),
+        OperationType.CREATE,
+        'storefront_meta/main'
+      );
+    }
+    const updatedCount = await syncProductsToPublicCatalog(
+      productsRef.current,
+      publicProductsRef.current,
+      user.uid,
+      false
+    );
+    showNotice(`Sayt kataloqu yeniləndi (${updatedCount} məhsul sinxronlaşdırıldı)`);
+  }, [user, showNotice, syncProductsToPublicCatalog]);
+
+  const handleSaveStorefrontMeta = useCallback(
+    async (next: Omit<StorefrontMeta, 'ownerId' | 'updatedAt'>) => {
+      if (!user) return;
+      const effectiveOwnerId = storefrontMetaRef.current.ownerId || user.uid;
+      const payload: Record<string, unknown> = {
+        storeName:
+          next.storeName.trim().slice(0, STOREFRONT_LIMITS.STORE_NAME_MAX) ||
+          DEFAULT_STOREFRONT_META.storeName,
+        subtitle: next.subtitle.trim().slice(0, STOREFRONT_LIMITS.SUBTITLE_MAX),
+        address: next.address.trim().slice(0, STOREFRONT_LIMITS.ADDRESS_MAX),
+        phone: next.phone.trim().slice(0, STOREFRONT_LIMITS.PHONE_MAX),
+        whatsapp: next.whatsapp.trim().slice(0, STOREFRONT_LIMITS.WHATSAPP_MAX),
+        workingHours: next.workingHours
+          .trim()
+          .slice(0, STOREFRONT_LIMITS.WORKING_HOURS_MAX),
+        heroHeadline: next.heroHeadline
+          .trim()
+          .slice(0, STOREFRONT_LIMITS.HERO_HEADLINE_MAX),
+        heroSubtext: next.heroSubtext
+          .trim()
+          .slice(0, STOREFRONT_LIMITS.HERO_SUBTEXT_MAX),
+        showOutOfStock: Boolean(next.showOutOfStock),
+        ownerId: effectiveOwnerId,
+        updatedAt: serverTimestamp(),
+      };
+      const mode = await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), payload),
+        OperationType.WRITE,
+        'storefront_meta/main'
+      );
+      showNotice(
+        mode === 'offline'
+          ? 'Sayt ayarları oflayn yadda saxlanıldı'
+          : 'Onlayn sayt məlumatları yeniləndi'
+      );
+    },
+    [user, showNotice]
+  );
+
+  const handleTogglePublicProductVisibility = useCallback(
+    async (product: Product, nextVisible: boolean) => {
+      if (!user) return;
+      const mode = await runOfflineSafeWrite(
+        () =>
+          setDoc(
+            doc(db, 'public_products', product.id),
+            buildPublicProductPayload(product, nextVisible, user.uid)
+          ),
+        OperationType.WRITE,
+        `public_products/${product.id}`
+      );
+      showNotice(
+        mode === 'offline'
+          ? 'Sayt görünürlüyü oflayn yeniləndi'
+          : nextVisible
+          ? `"${product.name}" saytda aktiv edildi`
+          : `"${product.name}" saytdan gizlədildi`
+      );
+    },
+    [user, showNotice]
+  );
+
+  const handleUpdatePublicOrderStatus = useCallback(
+    async (orderId: string, status: PublicOrderStatus) => {
+      if (!user) return;
+      await runOfflineSafeWrite(
+        () =>
+          updateDoc(doc(db, 'public_orders', orderId), {
+            status,
+            updatedAt: serverTimestamp(),
+          }),
+        OperationType.UPDATE,
+        `public_orders/${orderId}`
+      );
+      showNotice('Sifariş statusu yeniləndi');
     },
     [user, showNotice]
   );
@@ -2456,8 +3098,16 @@ function MainApp() {
     try {
       if (deleteTargetProduct) {
         const path = `products/${deleteTargetProduct.id}`;
+        const hasPublicCopy = publicProductsRef.current.some(
+          (p) => p.id === deleteTargetProduct.id
+        );
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'products', deleteTargetProduct.id));
+        if (hasPublicCopy) {
+          batch.delete(doc(db, 'public_products', deleteTargetProduct.id));
+        }
         await runOfflineSafeWrite(
-          () => deleteDoc(doc(db, 'products', deleteTargetProduct.id)),
+          () => batch.commit(),
           OperationType.DELETE,
           path
         );
@@ -2548,6 +3198,15 @@ function MainApp() {
         );
         showNotice('Sayım aktı silindi');
         setDeleteTargetStocktake(null);
+      } else if (deleteTargetPublicOrder) {
+        const path = `public_orders/${deleteTargetPublicOrder.id}`;
+        await runOfflineSafeWrite(
+          () => deleteDoc(doc(db, 'public_orders', deleteTargetPublicOrder.id)),
+          OperationType.DELETE,
+          path
+        );
+        showNotice('Onlayn sifariş silindi');
+        setDeleteTargetPublicOrder(null);
       } else if (deleteTargetAuthUser) {
         const path = `authorized_users/${deleteTargetAuthUser.id}`;
         try {
@@ -2637,6 +3296,7 @@ function MainApp() {
       deleteTargetSale ||
       deleteTargetDebt ||
       deleteTargetStocktake ||
+      deleteTargetPublicOrder ||
       deleteTargetAuthUser
   );
 
@@ -2676,6 +3336,7 @@ function MainApp() {
           deleteTargetSale ||
           deleteTargetDebt ||
           deleteTargetStocktake ||
+          deleteTargetPublicOrder ||
           deleteTargetAuthUser
       );
       if (!anyBlockingModalOpen) {
@@ -2710,10 +3371,24 @@ function MainApp() {
       deleteTargetSale,
       deleteTargetDebt,
       deleteTargetStocktake,
+      deleteTargetPublicOrder,
       deleteTargetAuthUser,
       handleBarcodeDetected,
     ]
   );
+
+  if (appRoute === 'site') {
+    return (
+      <>
+        <PublicStorefront
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onNavigatePanel={() => navigateAppRoute('panel')}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
 
   if (!authReady || !accessChecked) {
     return (
@@ -2738,6 +3413,7 @@ function MainApp() {
           onToggleTheme={toggleTheme}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
+          onOpenPublicSite={() => navigateAppRoute('site')}
         />
         <OfflineIndicator />
       </>
@@ -2747,7 +3423,7 @@ function MainApp() {
   return (
     <>
       <GlobalBarcodeListener
-        enabled={isAuthorizedStoreUser && !isScreenLocked}
+        enabled={appRoute === 'panel' && isAuthorizedStoreUser && !isScreenLocked}
         onScan={handleGlobalBarcodeScan}
       />
 
@@ -2842,6 +3518,15 @@ function MainApp() {
         onRequestDeleteStocktake={(stocktake) => setDeleteTargetStocktake(stocktake)}
         onAddAuthorizedUser={handleAddAuthorizedUser}
         onRequestDeleteAuthorizedUser={(authUser) => setDeleteTargetAuthUser(authUser)}
+        publicProducts={publicProducts}
+        publicOrders={publicOrders}
+        storefrontMeta={storefrontMeta}
+        onOpenPublicSite={() => navigateAppRoute('site')}
+        onSyncAllToStorefront={handleSyncAllToStorefront}
+        onSaveStorefrontMeta={handleSaveStorefrontMeta}
+        onTogglePublicProductVisibility={handleTogglePublicProductVisibility}
+        onUpdatePublicOrderStatus={handleUpdatePublicOrderStatus}
+        onRequestDeletePublicOrder={(order) => setDeleteTargetPublicOrder(order)}
       />
 
       <ProductDrawer
@@ -2968,6 +3653,7 @@ function MainApp() {
             deleteTargetSale ||
             deleteTargetDebt ||
             deleteTargetStocktake ||
+            deleteTargetPublicOrder ||
             deleteTargetAuthUser
         )}
         title={
@@ -2979,6 +3665,8 @@ function MainApp() {
             ? `"${deleteTargetDebt.counterpartyName}" borc qeydi silinsin?`
             : deleteTargetStocktake
             ? `"${deleteTargetStocktake.title}" sayım aktı silinsin?`
+            : deleteTargetPublicOrder
+            ? `"${deleteTargetPublicOrder.orderNumber}" onlayn sifarişi silinsin?`
             : deleteTargetAuthUser
             ? `"${deleteTargetAuthUser.email}" giriş icazəsi ləğv edilsin?`
             : `"${deleteTargetCategory?.name}" kateqoriyası silinsin?`
@@ -2992,6 +3680,8 @@ function MainApp() {
             ? 'Bu borc qeydi və bütün əlaqəli ödəniş tarixçəsi silinəcək.'
             : deleteTargetStocktake
             ? 'Bu sayım aktı və daxilindəki bütün sayım sətirləri tarixçədən silinəcək (mövcud anbar stokları dəyişməyəcək).'
+            : deleteTargetPublicOrder
+            ? 'Bu onlayn sifariş qeydi sistemdən silinəcək (anbar stokuna təsir etmir).'
             : deleteTargetAuthUser
             ? 'Bu hesab artıq mağaza sisteminə daxil ola bilməyəcək. İstədiyiniz vaxt yenidən əlavə edə bilərsiniz.'
             : 'Bu kateqoriya siyahıdan silinəcək. Bu kateqoriyaya aid mövcud məhsullar silinməyəcək.'
@@ -3003,6 +3693,7 @@ function MainApp() {
           setDeleteTargetSale(null);
           setDeleteTargetDebt(null);
           setDeleteTargetStocktake(null);
+          setDeleteTargetPublicOrder(null);
           setDeleteTargetAuthUser(null);
         }}
         onConfirm={handleConfirmDelete}

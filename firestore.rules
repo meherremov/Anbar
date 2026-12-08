@@ -203,7 +203,7 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.ownerId == request.auth.uid
         && isValidOptionalString(data, 'receiptNumber', 40)
-        && (!('paymentMethod' in data) || data.paymentMethod in ['cash', 'card', 'c2c', 'mobile'])
+        && (!('paymentMethod' in data) || data.paymentMethod in ['cash', 'card', 'c2c', 'mobile', 'transfer'])
         && isValidOptionalString(data, 'cashierEmail', 160)
         && data.soldAt is timestamp
         && isValidOptionalNonNegativeNumber(data, 'returnedQuantity')
@@ -455,6 +455,130 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/stocktakes/$(stocktakeId)).data.ownerId == request.auth.uid;
     }
 
+    function isValidPublicProduct(data) {
+      return data.keys().hasAll([
+          'productId',
+          'name',
+          'category',
+          'unit',
+          'salePrice',
+          'stockQuantity',
+          'inStock',
+          'visible',
+          'ownerId',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'productId',
+          'name',
+          'category',
+          'brand',
+          'unit',
+          'salePrice',
+          'stockQuantity',
+          'inStock',
+          'icon',
+          'visible',
+          'ownerId',
+          'updatedAt'
+        ])
+        && isValidId(data.productId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && isValidOptionalString(data, 'brand', 80)
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24
+        && isValidNonNegativeNumber(data.salePrice)
+        && isValidNonNegativeNumber(data.stockQuantity)
+        && data.inStock is bool
+        && isValidOptionalIcon(data)
+        && data.visible is bool
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStorefrontMeta(data) {
+      return data.keys().hasAll([
+          'storeName',
+          'showOutOfStock',
+          'ownerId',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeName',
+          'subtitle',
+          'address',
+          'phone',
+          'whatsapp',
+          'workingHours',
+          'heroHeadline',
+          'heroSubtext',
+          'showOutOfStock',
+          'ownerId',
+          'updatedAt'
+        ])
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80
+        && isValidOptionalString(data, 'subtitle', 120)
+        && isValidOptionalString(data, 'address', 140)
+        && isValidOptionalString(data, 'phone', 40)
+        && isValidOptionalString(data, 'whatsapp', 40)
+        && isValidOptionalString(data, 'workingHours', 80)
+        && isValidOptionalString(data, 'heroHeadline', 120)
+        && isValidOptionalString(data, 'heroSubtext', 240)
+        && data.showOutOfStock is bool
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicOrder(data) {
+      return data.keys().hasAll([
+          'orderNumber',
+          'storeOwnerId',
+          'customerName',
+          'customerPhone',
+          'items',
+          'itemCount',
+          'totalAmount',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderNumber',
+          'storeOwnerId',
+          'customerName',
+          'customerPhone',
+          'deliveryAddress',
+          'note',
+          'items',
+          'itemCount',
+          'totalAmount',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40
+        && data.storeOwnerId is string && data.storeOwnerId.size() >= 1 && data.storeOwnerId.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() >= 5 && data.customerPhone.size() <= 40
+        && isValidOptionalString(data, 'deliveryAddress', 240)
+        && isValidOptionalString(data, 'note', 500)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 40
+        && data.items[0] is map
+        && data.items[0].keys().hasAll(['productId', 'productName', 'unit', 'quantity', 'unitPrice', 'lineTotal'])
+        && data.items[0].keys().hasOnly(['productId', 'productName', 'unit', 'quantity', 'unitPrice', 'lineTotal'])
+        && isValidId(data.items[0].productId)
+        && data.items[0].productName is string && data.items[0].productName.size() >= 1 && data.items[0].productName.size() <= 160
+        && data.items[0].unit is string && data.items[0].unit.size() >= 1 && data.items[0].unit.size() <= 24
+        && isValidPositiveNumber(data.items[0].quantity)
+        && isValidNonNegativeNumber(data.items[0].unitPrice)
+        && isValidNonNegativeNumber(data.items[0].lineTotal)
+        && isValidPositiveNumber(data.itemCount) && data.itemCount <= 10000
+        && isValidNonNegativeNumber(data.totalAmount)
+        && data.status is string && data.status in ['new', 'preparing', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: /authorized_users/{emailId} ---
     match /authorized_users/{emailId} {
       // Users can check only their own email record; admin can read any allowlist entry
@@ -575,7 +699,7 @@ service cloud.firestore {
       allow create: if isAuthorizedStoreUser()
         && isValidId(saleId)
         && isValidSale(incoming())
-        && (!('paymentMethod' in incoming()) || incoming().paymentMethod in ['cash', 'card', 'mobile'])
+        && (!('paymentMethod' in incoming()) || incoming().paymentMethod in ['cash', 'card', 'mobile', 'transfer'])
         && incoming().soldAt == request.time
         && !('returnedQuantity' in incoming())
         && !('returnedAmount' in incoming())
@@ -827,6 +951,89 @@ service cloud.firestore {
             || get(/databases/$(database)/documents/stocktakes/$(stocktakeId)).data.ownerId == request.auth.uid
           );
       }
+    }
+
+    // --- Collection: /public_products/{productId} (Sanitized storefront catalog for /sayt) ---
+    match /public_products/{productId} {
+      allow get: if isValidId(productId) && (
+        existing().visible == true
+        || (isAuthorizedStoreUser() && existing().ownerId == request.auth.uid)
+      );
+
+      allow list: if existing().visible == true
+        || (isAuthorizedStoreUser() && existing().ownerId == request.auth.uid);
+
+      allow create: if isAuthorizedStoreUser()
+        && isValidId(productId)
+        && isValidPublicProduct(incoming())
+        && incoming().productId == productId
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedStoreUser()
+        && isValidId(productId)
+        && isValidPublicProduct(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().productId == existing().productId
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAuthorizedStoreUser()
+        && isValidId(productId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /storefront_meta/{metaId} (Public /sayt header/contact info; singleton 'main') ---
+    match /storefront_meta/{metaId} {
+      allow get: if isValidId(metaId);
+
+      allow list: if false;
+
+      allow create: if isAuthorizedStoreUser()
+        && metaId == 'main'
+        && isValidStorefrontMeta(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedStoreUser()
+        && metaId == 'main'
+        && isValidStorefrontMeta(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /public_orders/{orderId} (Customer orders from /sayt, strictly private to store staff) ---
+    match /public_orders/{orderId} {
+      allow get: if isAuthorizedStoreUser()
+        && isValidId(orderId)
+        && (existing().storeOwnerId == request.auth.uid || isAdmin());
+
+      allow list: if isAuthorizedStoreUser()
+        && (existing().storeOwnerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(orderId)
+        && isValidPublicOrder(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/storefront_meta/main)
+        && incoming().storeOwnerId == get(/databases/$(database)/documents/storefront_meta/main).data.ownerId;
+
+      allow update: if isAuthorizedStoreUser()
+        && isValidId(orderId)
+        && isValidPublicOrder(incoming())
+        && (existing().storeOwnerId == request.auth.uid || isAdmin())
+        && incoming().storeOwnerId == existing().storeOwnerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isAuthorizedStoreUser()
+        && isValidId(orderId)
+        && (existing().storeOwnerId == request.auth.uid || isAdmin());
     }
   }
 }
