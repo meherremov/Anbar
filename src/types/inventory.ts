@@ -100,7 +100,7 @@ export interface CategoryItem {
   createdAt: Timestamp | null;
 }
 
-export type PaymentMethod = 'cash' | 'card' | 'c2c' | 'mobile' | 'transfer';
+export type PaymentMethod = 'cash' | 'card' | 'c2c' | 'mobile';
 export type ThermalPaperWidth = '80mm' | '58mm';
 
 export function formatPaymentMethodLabel(method?: PaymentMethod): string {
@@ -111,8 +111,6 @@ export function formatPaymentMethodLabel(method?: PaymentMethod): string {
       return 'C2C (Kartdan karta)';
     case 'mobile':
       return 'Mobil ödəniş';
-    case 'transfer':
-      return 'Köçürmə';
     case 'cash':
     default:
       return 'Nağd';
@@ -690,96 +688,6 @@ export interface StocktakeLineDraft {
   lastScannedAt?: number;
 }
 
-export const STOREFRONT_LIMITS = {
-  STORE_NAME_MAX: 80,
-  SUBTITLE_MAX: 120,
-  ADDRESS_MAX: 140,
-  PHONE_MAX: 40,
-  WHATSAPP_MAX: 40,
-  WORKING_HOURS_MAX: 80,
-  HERO_HEADLINE_MAX: 120,
-  HERO_SUBTEXT_MAX: 240,
-} as const;
-
-export const PUBLIC_ORDER_LIMITS = {
-  ORDER_NUMBER_MAX: 40,
-  CUSTOMER_NAME_MAX: 120,
-  CUSTOMER_PHONE_MAX: 40,
-  DELIVERY_ADDRESS_MAX: 240,
-  NOTE_MAX: 500,
-  MAX_ITEMS: 40,
-} as const;
-
-export interface PublicProduct {
-  id: string;
-  productId: string;
-  name: string;
-  category: string;
-  brand?: string;
-  unit: string;
-  salePrice: number;
-  stockQuantity: number;
-  inStock: boolean;
-  icon?: StationeryIconId;
-  visible: boolean;
-  ownerId: string;
-  updatedAt: Timestamp | null;
-}
-
-export interface StorefrontMeta {
-  storeName: string;
-  subtitle: string;
-  address: string;
-  phone: string;
-  whatsapp: string;
-  workingHours: string;
-  heroHeadline: string;
-  heroSubtext: string;
-  showOutOfStock: boolean;
-  ownerId: string;
-  updatedAt?: Timestamp | null;
-}
-
-export const DEFAULT_STOREFRONT_META: Omit<StorefrontMeta, 'ownerId'> = {
-  storeName: 'Məktəbli',
-  subtitle: 'Dəftərxana və Ofis Ləvazımatları',
-  address: '',
-  phone: '',
-  whatsapp: '',
-  workingHours: 'Hər gün 09:00 – 20:00',
-  heroHeadline: 'Məktəb, ofis və yaradıcılıq üçün seçilmiş dəftərxana kataloqu',
-  heroSubtext:
-    'Anbarda olan aktual çeşidlər, şəffaf qiymətlər və birbaşa mağazadan sürətli sifariş imkanı.',
-  showOutOfStock: false,
-};
-
-export type PublicOrderStatus = 'new' | 'preparing' | 'completed' | 'cancelled';
-
-export interface PublicOrderItem {
-  productId: string;
-  productName: string;
-  unit: string;
-  quantity: number;
-  unitPrice: number;
-  lineTotal: number;
-}
-
-export interface PublicOrder {
-  id: string;
-  orderNumber: string;
-  storeOwnerId: string;
-  customerName: string;
-  customerPhone: string;
-  deliveryAddress?: string;
-  note?: string;
-  items: PublicOrderItem[];
-  itemCount: number;
-  totalAmount: number;
-  status: PublicOrderStatus;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
-}
-
 export type StockFilter = 'all' | 'in_stock' | 'low_stock' | 'out_of_stock';
 export type SortOption = 'updated_desc' | 'name_asc' | 'qty_asc' | 'price_desc';
 export type ActiveView =
@@ -792,6 +700,5 @@ export type ActiveView =
   | 'stocktake'
   | 'sales'
   | 'debts'
-  | 'storefront'
   | 'users'
   | 'settings';

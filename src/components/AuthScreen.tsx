@@ -1,4 +1,4 @@
-import { Globe, LogIn, LogOut, Moon, Package, ShieldAlert, ShoppingCart, Sun, WifiOff } from 'lucide-react';
+import { LogIn, LogOut, Moon, Package, ShieldAlert, ShoppingCart, Sun, WifiOff } from 'lucide-react';
 import { useState } from 'react';
 import stationeryShowcaseImg from '../assets/images/login_stationery_showcase_1794854445504.jpg';
 import { OWNER_EMAIL } from '../firebase';
@@ -14,7 +14,6 @@ interface AuthScreenProps {
   onToggleTheme: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
-  onOpenPublicSite?: () => void;
 }
 
 export function AuthScreen({
@@ -25,7 +24,6 @@ export function AuthScreen({
   onToggleTheme,
   onSignIn,
   onSignOut,
-  onOpenPublicSite,
 }: AuthScreenProps) {
   const [imageError, setImageError] = useState(false);
   const isOnline = useOnlineStatus();
@@ -41,17 +39,7 @@ export function AuthScreen({
             Məktəbli
           </span>
         </div>
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-          {onOpenPublicSite ? (
-            <button
-              type="button"
-              onClick={onOpenPublicSite}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>Onlayn Sayt (/sayt)</span>
-            </button>
-          ) : null}
+        <div className="flex items-center gap-3 shrink-0">
           <PWAInstallButton />
           <span className="hidden sm:inline text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">
             Dəftərxana Sistemi
