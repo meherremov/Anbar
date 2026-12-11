@@ -1,15 +1,18 @@
 import {
-  AlertTriangle,
   Camera,
   Check,
+  ChevronDown,
   ImagePlus,
+  Link2,
   Minus,
   Plus,
   Sparkles,
   Trash2,
+  Upload,
   X,
+  AlertTriangle,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   DEFAULT_CATEGORIES,
   FIELD_LIMITS,
@@ -17,6 +20,7 @@ import {
   type BarcodeScanResult,
   type Product,
   type ProductFormValues,
+  type UsageScope,
 } from '../types/inventory';
 import {
   generateInternalBarcode,
@@ -24,6 +28,7 @@ import {
   validateAndSanitizeProduct,
   type ValidatedProductPayload,
 } from '../utils/barcodeDecoder';
+import { compressProductImageFile } from '../utils/imageCompressor';
 import {
   resolveStationeryIconId,
   STATIONERY_ICON_OPTIONS,
@@ -37,6 +42,8 @@ interface ProductDrawerProps {
   product: Product | null;
   initialBarcode?: BarcodeScanResult | null;
   categories: string[];
+  managedBrands?: string[];
+  subCategoriesByCategory?: Record<string, string[]>;
   existingProducts: Product[];
   onClose: () => void;
   onCreate: (payload: ValidatedProductPayload) => Promise<void>;
@@ -70,6 +77,31 @@ function toFormValues(
       shelfLocation: product.shelfLocation || '',
       notes: product.notes || '',
       icon: product.icon || '',
+      subCategory: product.subCategory || '',
+      usageScope: product.usageScope || '',
+      compareAtPrice:
+        typeof product.compareAtPrice === 'number'
+          ? String(product.compareAtPrice)
+          : '',
+      wholesalePrice:
+        typeof product.wholesalePrice === 'number'
+          ? String(product.wholesalePrice)
+          : '',
+      wholesaleMinQty:
+        typeof product.wholesaleMinQty === 'number'
+          ? String(product.wholesaleMinQty)
+          : '',
+      bulkPrice:
+        typeof product.bulkPrice === 'number' ? String(product.bulkPrice) : '',
+      isBestSeller: Boolean(product.isBestSeller),
+      isNewArrival: Boolean(product.isNewArrival),
+      isBundle: Boolean(product.isBundle),
+      dimensions: product.dimensions || '',
+      color: product.color || '',
+      packSize: product.packSize || '',
+      originCountry: product.originCountry || '',
+      imageUrl: product.imageUrl || '',
+      imageDataUrl: product.imageDataUrl || '',
     };
   }
 
@@ -87,6 +119,21 @@ function toFormValues(
     shelfLocation: '',
     notes: '',
     icon: '',
+    subCategory: '',
+    usageScope: '',
+    compareAtPrice: '',
+    wholesalePrice: '',
+    wholesaleMinQty: '',
+    bulkPrice: '',
+    isBestSeller: false,
+    isNewArrival: false,
+    isBundle: false,
+    dimensions: '',
+    color: '',
+    packSize: '',
+    originCountry: '',
+    imageUrl: '',
+    imageDataUrl: '',
   };
 }
 
@@ -96,6 +143,8 @@ export function ProductDrawer({
   product,
   initialBarcode,
   categories,
+  managedBrands = [],
+  subCategoriesByCategory = {},
   existingProducts,
   onClose,
   onCreate,
@@ -115,18 +164,43 @@ export function ProductDrawer({
     return Array.from(merged);
   }, [categories, product?.category]);
 
+  const brandSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of managedBrands) {
+      if (b.trim()) set.add(b.trim());
+    }
+    for (const p of existingProducts) {
+      if (p.brand?.trim()) set.add(p.brand.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'az'));
+  }, [managedBrands, existingProducts]);
+
   const [form, setForm] = useState<ProductFormValues>(() =>
     toFormValues(product, initialBarcode, allCategories[0] || 'Digər')
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
+  const [uploadingImage, setUploadingImage] = useState<boolean>(false);
   const [autoSaveState, setAutoSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [newCategoryName, setNewCategoryName] = useState<string>('');
   const [showNewCategoryInput, setShowNewCategoryInput] = useState<boolean>(false);
+  const [showStorefrontSection, setShowStorefrontSection] = useState<boolean>(false);
 
   const lastSavedSerializedRef = useRef<string>('');
   const isInitialMountRef = useRef<boolean>(true);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const subCategorySuggestions = useMemo(() => {
+    const list = subCategoriesByCategory[form.category] || [];
+    const set = new Set<string>(list);
+    for (const p of existingProducts) {
+      if (p.category === form.category && p.subCategory?.trim()) {
+        set.add(p.subCategory.trim());
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'az'));
+  }, [subCategoriesByCategory, form.category, existingProducts]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -136,9 +210,26 @@ export function ProductDrawer({
     setAutoSaveState('idle');
     setShowNewCategoryInput(false);
     setNewCategoryName('');
+    setShowStorefrontSection(
+      Boolean(
+        product &&
+          (product.wholesalePrice ||
+            product.bulkPrice ||
+            product.compareAtPrice ||
+            product.usageScope ||
+            product.subCategory ||
+            product.dimensions ||
+            product.color ||
+            product.packSize ||
+            product.originCountry ||
+            product.isBestSeller ||
+            product.isNewArrival ||
+            product.isBundle)
+      )
+    );
     lastSavedSerializedRef.current = JSON.stringify(initial);
     isInitialMountRef.current = true;
-  }, [isOpen, mode, product?.id, initialBarcode?.code]);
+  }, [isOpen, mode, product?.id, product?.barcode, initialBarcode?.code]);
 
   // Apply barcode scanned from Camera/Gallery modal or GlobalBarcodeListener while drawer is open
   useEffect(() => {
@@ -163,10 +254,12 @@ export function ProductDrawer({
     if (!trimmed) return null;
     return (
       existingProducts.find(
-        (p) => p.barcode.trim().toLowerCase() === trimmed && p.id !== product?.id
+        (p) =>
+          p.barcode.trim().toLowerCase() === trimmed &&
+          (mode === 'edit' ? p.id !== product?.id : true)
       ) || null
     );
-  }, [existingProducts, form.barcode, product?.id]);
+  }, [existingProducts, form.barcode, mode, product?.id]);
 
   const priceOrderError = useMemo(() => {
     if (form.purchasePrice.trim() === '' || form.salePrice.trim() === '') {
@@ -289,6 +382,28 @@ export function ProductDrawer({
     setForm((prev) => ({ ...prev, quantity: String(next) }));
   };
 
+  const handleImageFileSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    setUploadingImage(true);
+    try {
+      const compressedDataUrl = await compressProductImageFile(file);
+      setForm((prev) => ({
+        ...prev,
+        imageDataUrl: compressedDataUrl,
+        imageUrl: '',
+      }));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Şəkil yüklənərkən xəta baş verdi.'
+      );
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -306,7 +421,9 @@ export function ProductDrawer({
               name={form.name}
               category={form.category}
               icon={form.icon}
-              sizeClassName="w-10 h-10"
+              imageUrl={form.imageUrl}
+              imageDataUrl={form.imageDataUrl}
+              sizeClassName="w-11 h-11"
               imgClassName="w-8 h-8"
             />
             <div className="min-w-0">
@@ -462,11 +579,89 @@ export function ProductDrawer({
             />
           </div>
 
+          {/* Product Photo Upload & URL */}
+          <div className="p-4 bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Məhsul şəkli (URL və ya cihazdan yüklə)
+              </span>
+              {(form.imageDataUrl || form.imageUrl) ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({ ...prev, imageDataUrl: '', imageUrl: '' }))
+                  }
+                  className="text-xs font-medium text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                >
+                  Şəkli sil
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+              <ProductThumb
+                name={form.name}
+                category={form.category}
+                icon={form.icon}
+                imageUrl={form.imageUrl}
+                imageDataUrl={form.imageDataUrl}
+                sizeClassName="w-20 h-20"
+                imgClassName="w-12 h-12"
+              />
+
+              <div className="flex-1 w-full space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={imageFileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/*"
+                    onChange={handleImageFileSelect}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingImage}
+                    onClick={() => imageFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 rounded-lg cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {uploadingImage ? 'Şəkil sıxılır...' : 'Cihazdan şəkil yüklə'}
+                    </span>
+                  </button>
+                  {form.imageDataUrl ? (
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      Yüklənmiş şəkil aktivdir ({Math.round(form.imageDataUrl.length / 1024)} KB)
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="relative">
+                  <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="url"
+                    maxLength={FIELD_LIMITS.IMAGE_URL_MAX}
+                    value={form.imageUrl}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        imageUrl: e.target.value,
+                        imageDataUrl: e.target.value.trim() ? '' : prev.imageDataUrl,
+                      }))
+                    }
+                    placeholder="və ya şəkil linki daxil edin (https://...)"
+                    className="w-full pl-8 pr-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Stationery PNG Icon Picker */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-2">
               <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Məhsul ikonu (PNG)
+                Ehtiyat ikon (şəkil olmadıqda göstərilir)
               </span>
               <button
                 type="button"
@@ -581,12 +776,18 @@ export function ProductDrawer({
               <input
                 id="product-brand"
                 type="text"
+                list="product-brand-suggestions"
                 maxLength={FIELD_LIMITS.BRAND_MAX}
                 value={form.brand}
                 onChange={(e) => setForm((prev) => ({ ...prev, brand: e.target.value }))}
                 placeholder="Məs: Faber-Castell, Double A"
                 className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
+              <datalist id="product-brand-suggestions">
+                {brandSuggestions.map((b) => (
+                  <option key={b} value={b} />
+                ))}
+              </datalist>
             </div>
           </div>
 
@@ -660,10 +861,13 @@ export function ProductDrawer({
           </div>
 
           {/* Pricing & Shelf */}
-          <div className="space-y-2">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="p-4 bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Qiymət təyinatı (Pərakəndə, Endirimli və Topdan AZN)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label htmlFor="product-purchase-price" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
+                <label htmlFor="product-purchase-price" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Alış qiyməti (₼)
                 </label>
                 <input
@@ -677,7 +881,7 @@ export function ProductDrawer({
                   }}
                   placeholder="0.00"
                   aria-invalid={Boolean(priceOrderError)}
-                  className={`w-full px-3 py-2.5 bg-white dark:bg-slate-900 border rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ${
+                  className={`w-full px-3 py-2 bg-white dark:bg-slate-950 border rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ${
                     priceOrderError
                       ? 'border-red-500 dark:border-red-500 focus:ring-red-500'
                       : 'border-slate-300 dark:border-slate-700 focus:ring-blue-600'
@@ -686,8 +890,8 @@ export function ProductDrawer({
               </div>
 
               <div>
-                <label htmlFor="product-sale-price" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
-                  Satış qiyməti (₼) *
+                <label htmlFor="product-sale-price" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Pərakəndə satış (₼) *
                 </label>
                 <input
                   id="product-sale-price"
@@ -701,7 +905,7 @@ export function ProductDrawer({
                   }}
                   placeholder="0.00"
                   aria-invalid={Boolean(priceOrderError)}
-                  className={`w-full px-3 py-2.5 bg-white dark:bg-slate-900 border rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ${
+                  className={`w-full px-3 py-2 bg-white dark:bg-slate-950 border rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ${
                     priceOrderError
                       ? 'border-red-500 dark:border-red-500 focus:ring-red-500'
                       : 'border-slate-300 dark:border-slate-700 focus:ring-blue-600'
@@ -710,7 +914,70 @@ export function ProductDrawer({
               </div>
 
               <div>
-                <label htmlFor="product-shelf" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Köhnə / Endirimsiz (₼)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={form.compareAtPrice}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, compareAtPrice: e.target.value }))
+                  }
+                  placeholder="Üstü xəttli qiymət"
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Topdan qiymət (₼)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={form.wholesalePrice}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, wholesalePrice: e.target.value }))
+                  }
+                  placeholder="10+ ədəd"
+                  className="w-full px-2.5 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Topdan min. say
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={form.wholesaleMinQty}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, wholesaleMinQty: e.target.value }))
+                  }
+                  placeholder="10"
+                  className="w-full px-2.5 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Korporativ 50+ (₼)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={form.bulkPrice}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, bulkPrice: e.target.value }))
+                  }
+                  placeholder="50+ ədəd"
+                  className="w-full px-2.5 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label htmlFor="product-shelf" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Rəf / Yer
                 </label>
                 <input
@@ -719,8 +986,8 @@ export function ProductDrawer({
                   maxLength={FIELD_LIMITS.SHELF_MAX}
                   value={form.shelfLocation}
                   onChange={(e) => setForm((prev) => ({ ...prev, shelfLocation: e.target.value }))}
-                  placeholder="Məs: Rəf B-2"
-                  className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  placeholder="Rəf B-2"
+                  className="w-full px-2.5 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
             </div>
@@ -738,17 +1005,180 @@ export function ProductDrawer({
           {/* Notes */}
           <div>
             <label htmlFor="product-notes" className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
-              Əlavə qeyd
+              Əlavə qeyd / Məhsul təsviri
             </label>
             <textarea
               id="product-notes"
-              rows={3}
+              rows={2}
               maxLength={FIELD_LIMITS.NOTES_MAX}
               value={form.notes}
               onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
-              placeholder="Təchizatçı, rəng, ölçü və ya digər qeydlər..."
+              placeholder="Təchizatçı, istifadə məqsədi və ya saytda görünəcək qısa təsvir..."
               className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none"
             />
+          </div>
+
+          {/* Collapsible B2B / Storefront Specs */}
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-50/70 dark:bg-slate-900/50">
+            <button
+              type="button"
+              onClick={() => setShowStorefrontSection((v) => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between text-left text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 cursor-pointer"
+            >
+              <span>Alt-kateqoriya, Texniki Xüsusiyyətlər və Vitrin Nişanları</span>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-500 transition-transform ${
+                  showStorefrontSection ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showStorefrontSection ? (
+              <div className="p-4 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Alt kateqoriya
+                    </label>
+                    <input
+                      type="text"
+                      list="product-subcategory-suggestions"
+                      maxLength={FIELD_LIMITS.SUBCATEGORY_MAX}
+                      value={form.subCategory}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, subCategory: e.target.value }))
+                      }
+                      placeholder="Məs: A4 Çap Kağızı"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <datalist id="product-subcategory-suggestions">
+                      {subCategorySuggestions.map((sub) => (
+                        <option key={sub} value={sub} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      İstifadə sahəsi
+                    </label>
+                    <select
+                      value={form.usageScope}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          usageScope: e.target.value as '' | UsageScope,
+                        }))
+                      }
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="">Seçilməyib</option>
+                      <option value="both">Məktəb və Ofis</option>
+                      <option value="school">Məktəb</option>
+                      <option value="office">Ofis</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Ölçü
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={FIELD_LIMITS.DIMENSIONS_MAX}
+                      value={form.dimensions}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, dimensions: e.target.value }))
+                      }
+                      placeholder="Məs: 210 × 297 mm"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Rəng
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={FIELD_LIMITS.COLOR_MAX}
+                      value={form.color}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, color: e.target.value }))
+                      }
+                      placeholder="Məs: Tünd göy"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Qablaşdırma sayı
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={FIELD_LIMITS.PACK_SIZE_MAX}
+                      value={form.packSize}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, packSize: e.target.value }))
+                      }
+                      placeholder="Məs: 500 vərəq / paket"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      İstehsalçı ölkə
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={FIELD_LIMITS.ORIGIN_COUNTRY_MAX}
+                      value={form.originCountry}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, originCountry: e.target.value }))
+                      }
+                      placeholder="Məs: Almaniya"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 pt-1">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.isBestSeller}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, isBestSeller: e.target.checked }))
+                      }
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Ən çox satılan</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.isNewArrival}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, isNewArrival: e.target.checked }))
+                      }
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Yeni məhsul</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.isBundle}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, isBundle: e.target.checked }))
+                      }
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Hazır ofis paketi</span>
+                  </label>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           {/* Footer actions */}

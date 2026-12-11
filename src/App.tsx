@@ -4,8 +4,10 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
   getDocFromCache,
   getDocs,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -17,8 +19,9 @@ import {
   type FieldValue,
 } from 'firebase/firestore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AuthScreen } from './components/AuthScreen';
+import { AuthScreen, type ServerAuthSession } from './components/AuthScreen';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
+import { normalizePromoCodeInput } from './components/CampaignsModule';
 import { type DebtFormPayload } from './components/DebtsModule';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -27,6 +30,7 @@ import { InventoryDashboard } from './components/InventoryDashboard';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PinSetupModal } from './components/PinSetupModal';
 import { ProductDrawer } from './components/ProductDrawer';
+import { PublicStorefront } from './components/PublicStorefront';
 import { ReceiptPreviewModal } from './components/ReceiptPreviewModal';
 import { ReceiptSettingsModal } from './components/ReceiptSettingsModal';
 import { ReturnSaleModal } from './components/ReturnSaleModal';
@@ -40,16 +44,22 @@ import {
   handleFirestoreError,
   OperationType,
   OWNER_EMAIL,
+  STOREFRONT_OWNER_EMAIL,
 } from './firebase';
 import {
+  DEFAULT_CATEGORIES,
   DEFAULT_RECEIPT_SETTINGS,
   DEFAULT_SCREEN_LOCK_SETTINGS,
+  DEFAULT_STOREFRONT_META,
+  FIELD_LIMITS,
   getMaxItemDiscountAmount,
   getMinAllowedSalePrice,
   isSaleWithinReturnWindow,
+  PROMO_CODE_PATTERN,
   RETURN_WINDOW_DAYS,
   sanitizeReceiptSettings,
   STOCKTAKE_LIMITS,
+  STOREFRONT_LIMITS,
   type ActiveView,
   type AuthorizedUser,
   type BarcodeScanResult,
@@ -59,6 +69,11 @@ import {
   type DebtTransaction,
   type PaymentMethod,
   type Product,
+  type PromoCodeRecord,
+  type PublicOrder,
+  type PublicOrderItem,
+  type PublicOrderStatus,
+  type PublicProduct,
   type ReceiptData,
   type ReceiptLineItem,
   type ReceiptSettings,
@@ -67,11 +82,248 @@ import {
   type StationeryIconId,
   type StocktakeItemRecord,
   type StocktakeRecord,
+  type StorefrontCategoryConfig,
+  type StorefrontMeta,
 } from './types/inventory';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import type { ValidatedProductPayload } from './utils/barcodeDecoder';
+import {
+  getCurrentAppRoute,
+  navigateAppRoute,
+  restoreRedirectedRouteIfNeeded,
+  subscribeAppRoute,
+  type AppRoute,
+} from './utils/appRoute';
+import {
+  generateInternalBarcode,
+  type ValidatedProductPayload,
+} from './utils/barcodeDecoder';
+import { validateImageDataUrl, validateImageUrl } from './utils/imageCompressor';
 import { isValidStationeryIconId } from './utils/stationeryAssets';
+import {
+  matchStorefrontCategoryMeta,
+  STARTER_B2B_CATALOG_SEEDS,
+} from './utils/storefrontCatalog';
 import { useAppTheme } from './utils/theme';
+
+restoreRedirectedRouteIfNeeded();
+
+function clampNonNegativeMetric(value: unknown, decimals = 2): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  const factor = Math.pow(10, decimals);
+  const rounded = Math.round(value * factor) / factor;
+  return Math.min(FIELD_LIMITS.NUMERIC_MAX, Math.max(0, rounded));
+}
+
+function buildPublicProductPayload(
+  source: {
+    id: string;
+    name: string;
+    barcode?: string;
+    category: string;
+    brand?: string;
+    unit: string;
+    salePrice: number;
+    quantity: number;
+    icon?: StationeryIconId;
+    subCategory?: string;
+    usageScope?: 'school' | 'office' | 'both';
+    compareAtPrice?: number;
+    wholesalePrice?: number;
+    wholesaleMinQty?: number;
+    bulkPrice?: number;
+    isBestSeller?: boolean;
+    isNewArrival?: boolean;
+    isBundle?: boolean;
+    dimensions?: string;
+    color?: string;
+    packSize?: string;
+    originCountry?: string;
+    notes?: string;
+    imageUrl?: string;
+    imageDataUrl?: string;
+  },
+  visible: boolean,
+  ownerId: string,
+  ownerEmail: string = STOREFRONT_OWNER_EMAIL
+): Record<string, unknown> {
+  const stockQty = clampNonNegativeMetric(source.quantity, 2) ?? 0;
+  const salePrice = clampNonNegativeMetric(source.salePrice, 2) ?? 0;
+  const category = (source.category.trim() || 'Digər').slice(0, 64);
+  const matchedMeta = matchStorefrontCategoryMeta(category, source.name);
+  const payload: Record<string, unknown> = {
+    productId: source.id,
+    name: (source.name.trim() || 'Adsız məhsul').slice(0, 160),
+    category,
+    unit: (source.unit.trim() || 'ədəd').slice(0, 24),
+    salePrice,
+    stockQuantity: stockQty,
+    inStock: stockQty > 0,
+    visible,
+    ownerId: ownerId.trim().slice(0, 128),
+    ownerEmail: ownerEmail.trim().toLowerCase().slice(0, 160),
+    updatedAt: serverTimestamp(),
+  };
+  if (source.brand && source.brand.trim()) {
+    payload.brand = source.brand.trim().slice(0, 80);
+  }
+  if (source.icon && isValidStationeryIconId(source.icon)) {
+    payload.icon = source.icon;
+  }
+  if (source.barcode && source.barcode.trim()) {
+    payload.sku = source.barcode.trim().slice(0, 64);
+  }
+  if (source.subCategory && source.subCategory.trim()) {
+    payload.subCategory = source.subCategory.trim().slice(0, 64);
+  }
+  if (
+    source.usageScope === 'school' ||
+    source.usageScope === 'office' ||
+    source.usageScope === 'both'
+  ) {
+    payload.usageScope = source.usageScope;
+  }
+  const compareAtPrice = clampNonNegativeMetric(source.compareAtPrice, 2);
+  if (compareAtPrice !== undefined) {
+    payload.compareAtPrice = compareAtPrice;
+  }
+  const wholesalePrice = clampNonNegativeMetric(source.wholesalePrice, 2);
+  if (wholesalePrice !== undefined) {
+    payload.wholesalePrice = wholesalePrice;
+  }
+  const wholesaleMinQty = clampNonNegativeMetric(source.wholesaleMinQty, 0);
+  if (wholesaleMinQty !== undefined) {
+    payload.wholesaleMinQty = wholesaleMinQty;
+  }
+  const bulkPrice = clampNonNegativeMetric(source.bulkPrice, 2);
+  if (bulkPrice !== undefined) {
+    payload.bulkPrice = bulkPrice;
+  }
+  if (typeof source.isBestSeller === 'boolean' && source.isBestSeller) {
+    payload.isBestSeller = true;
+  }
+  if (typeof source.isNewArrival === 'boolean' && source.isNewArrival) {
+    payload.isNewArrival = true;
+  }
+  if (typeof source.isBundle === 'boolean' && source.isBundle) {
+    payload.isBundle = true;
+  }
+  if (source.dimensions && source.dimensions.trim()) {
+    payload.dimensions = source.dimensions.trim().slice(0, 64);
+  }
+  if (source.color && source.color.trim()) {
+    payload.color = source.color.trim().slice(0, 40);
+  }
+  if (source.packSize && source.packSize.trim()) {
+    payload.packSize = source.packSize.trim().slice(0, 40);
+  }
+  if (source.originCountry && source.originCountry.trim()) {
+    payload.originCountry = source.originCountry.trim().slice(0, 64);
+  }
+  if (source.notes && source.notes.trim()) {
+    payload.description = source.notes.trim().slice(0, 500);
+  }
+  const cleanImageUrl = source.imageUrl ? validateImageUrl(source.imageUrl) : undefined;
+  if (cleanImageUrl) {
+    payload.imageUrl = cleanImageUrl;
+  }
+  const cleanImageDataUrl = source.imageDataUrl
+    ? validateImageDataUrl(source.imageDataUrl)
+    : undefined;
+  if (cleanImageDataUrl) {
+    payload.imageDataUrl = cleanImageDataUrl;
+  }
+  if (matchedMeta) {
+    payload.imageKey = matchedMeta.id;
+  }
+  return payload;
+}
+
+function mapFirestoreProductDoc(id: string, data: Record<string, unknown>): Product {
+  return {
+    id,
+    name: String(data.name || ''),
+    barcode: String(data.barcode || ''),
+    barcodeFormat: String(data.barcodeFormat || 'MANUAL'),
+    category: String(data.category || 'Digər'),
+    brand: typeof data.brand === 'string' ? data.brand : undefined,
+    quantity: typeof data.quantity === 'number' ? data.quantity : 0,
+    unit: String(data.unit || 'ədəd'),
+    purchasePrice:
+      typeof data.purchasePrice === 'number' ? data.purchasePrice : undefined,
+    salePrice: typeof data.salePrice === 'number' ? data.salePrice : 0,
+    minStock: typeof data.minStock === 'number' ? data.minStock : undefined,
+    shelfLocation:
+      typeof data.shelfLocation === 'string' ? data.shelfLocation : undefined,
+    notes: typeof data.notes === 'string' ? data.notes : undefined,
+    icon: isValidStationeryIconId(data.icon) ? data.icon : undefined,
+    subCategory:
+      typeof data.subCategory === 'string' && data.subCategory
+        ? data.subCategory
+        : undefined,
+    usageScope:
+      data.usageScope === 'school' ||
+      data.usageScope === 'office' ||
+      data.usageScope === 'both'
+        ? data.usageScope
+        : undefined,
+    compareAtPrice:
+      typeof data.compareAtPrice === 'number' ? data.compareAtPrice : undefined,
+    wholesalePrice:
+      typeof data.wholesalePrice === 'number' ? data.wholesalePrice : undefined,
+    wholesaleMinQty:
+      typeof data.wholesaleMinQty === 'number'
+        ? data.wholesaleMinQty
+        : undefined,
+    bulkPrice: typeof data.bulkPrice === 'number' ? data.bulkPrice : undefined,
+    isBestSeller: Boolean(data.isBestSeller),
+    isNewArrival: Boolean(data.isNewArrival),
+    isBundle: Boolean(data.isBundle),
+    dimensions:
+      typeof data.dimensions === 'string' && data.dimensions
+        ? data.dimensions
+        : undefined,
+    color: typeof data.color === 'string' && data.color ? data.color : undefined,
+    packSize:
+      typeof data.packSize === 'string' && data.packSize ? data.packSize : undefined,
+    originCountry:
+      typeof data.originCountry === 'string' && data.originCountry
+        ? data.originCountry
+        : undefined,
+    imageUrl:
+      typeof data.imageUrl === 'string' && data.imageUrl
+        ? data.imageUrl
+        : undefined,
+    imageDataUrl:
+      typeof data.imageDataUrl === 'string' && data.imageDataUrl
+        ? data.imageDataUrl
+        : undefined,
+    ownerId: String(data.ownerId || ''),
+    createdAt: (data.createdAt as Product['createdAt']) || null,
+    updatedAt: (data.updatedAt as Product['updatedAt']) || null,
+  };
+}
+
+function mapFirestoreCategoryDoc(
+  id: string,
+  data: Record<string, unknown>
+): CategoryItem {
+  const subCategories = Array.isArray(data.subCategories)
+    ? data.subCategories
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim().slice(0, FIELD_LIMITS.SUBCATEGORY_MAX))
+    : undefined;
+  return {
+    id,
+    name: String(data.name || ''),
+    subCategories: subCategories && subCategories.length > 0 ? subCategories : undefined,
+    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : undefined,
+    ownerId: String(data.ownerId || ''),
+    createdAt: (data.createdAt as CategoryItem['createdAt']) || null,
+    updatedAt: (data.updatedAt as CategoryItem['updatedAt']) || null,
+  };
+}
 
 const ALLOWLIST_CACHE_PREFIX = 'ofis_anbari_allowlist_';
 const SCREEN_LOCK_SESSION_PREFIX = 'ofis_anbari_screen_locked_';
@@ -93,12 +345,17 @@ function makeReceiptNumber(): string {
 async function runOfflineSafeWrite(
   writeOp: () => Promise<void>,
   opType: OperationType,
-  docPath: string
+  docPath: string,
+  timeoutMs = 1800
 ): Promise<'online' | 'offline'> {
   const promise = writeOp();
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     promise.catch((err) => {
-      console.error('Deferred offline sync error:', docPath, err);
+      try {
+        handleFirestoreError(err, opType, docPath);
+      } catch {
+        // Error info already logged by handleFirestoreError
+      }
     });
     await new Promise((resolve) => window.setTimeout(resolve, 40));
     return 'offline';
@@ -109,7 +366,7 @@ async function runOfflineSafeWrite(
     const timer = window.setTimeout(() => {
       timedOut = true;
       resolve('offline');
-    }, 1800);
+    }, timeoutMs);
 
     promise.then(
       () => {
@@ -125,7 +382,11 @@ async function runOfflineSafeWrite(
             reject(handledErr);
           }
         } else {
-          console.error('Deferred sync error:', docPath, error);
+          try {
+            handleFirestoreError(error, opType, docPath);
+          } catch {
+            // Structured error already logged by handleFirestoreError
+          }
         }
       }
     );
@@ -147,6 +408,7 @@ function isNetworkOrOfflineError(error: unknown): boolean {
 
 function MainApp() {
   const { theme, toggleTheme } = useAppTheme();
+  const [appRoute, setAppRoute] = useState<AppRoute>(() => getCurrentAppRoute());
   const isOnline = useOnlineStatus();
   const wasOfflineRef = useRef<boolean>(false);
   const [user, setUser] = useState<User | null>(null);
@@ -155,10 +417,42 @@ function MainApp() {
   const [isAllowlistedUser, setIsAllowlistedUser] = useState<boolean>(false);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [serverAuthSession, setServerAuthSession] =
+    useState<ServerAuthSession | null>(null);
+  const [panelLoginUnlocked, setPanelLoginUnlocked] = useState<boolean>(false);
 
   const [products, setProducts] = useState<Product[]>([]);
   const productsRef = useRef<Product[]>(products);
   productsRef.current = products;
+  const [publicProducts, setPublicProducts] = useState<PublicProduct[]>([]);
+  const publicProductsRef = useRef<PublicProduct[]>(publicProducts);
+  publicProductsRef.current = publicProducts;
+  const [publicOrders, setPublicOrders] = useState<PublicOrder[]>([]);
+  const [promoCodes, setPromoCodes] = useState<PromoCodeRecord[]>([]);
+  const [storefrontSourceProducts, setStorefrontSourceProducts] = useState<
+    Product[] | null
+  >(null);
+  const storefrontSourceProductsRef = useRef<Product[] | null>(
+    storefrontSourceProducts
+  );
+  storefrontSourceProductsRef.current = storefrontSourceProducts;
+  const [storefrontSourceCategories, setStorefrontSourceCategories] = useState<
+    CategoryItem[]
+  >([]);
+  const [storefrontMeta, setStorefrontMeta] = useState<StorefrontMeta>({
+    ...DEFAULT_STOREFRONT_META,
+    ownerId: '',
+    ownerEmail: '',
+  });
+  const storefrontMetaRef = useRef<StorefrontMeta>(storefrontMeta);
+  storefrontMetaRef.current = storefrontMeta;
+  const [storefrontLoaded, setStorefrontLoaded] = useState<{
+    products: boolean;
+    meta: boolean;
+  }>({ products: false, meta: false });
+  const autoSeededStorefrontRef = useRef<boolean>(false);
+  const recordedStorefrontUidRef = useRef<string | null>(null);
+
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const salesRef = useRef<SaleRecord[]>(sales);
@@ -186,7 +480,7 @@ function MainApp() {
   const [dataLoading, setDataLoading] = useState<boolean>(true);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  const [activeView, setActiveView] = useState<ActiveView>('pos');
+  const [activeView, setActiveView] = useState<ActiveView>('home');
   const activeViewRef = useRef<ActiveView>(activeView);
   activeViewRef.current = activeView;
   const createdFromStocktakeRef = useRef<boolean>(false);
@@ -244,6 +538,8 @@ function MainApp() {
   const [deleteTargetStocktake, setDeleteTargetStocktake] =
     useState<StocktakeRecord | null>(null);
   const [deleteTargetAuthUser, setDeleteTargetAuthUser] = useState<AuthorizedUser | null>(null);
+  const [deleteTargetPublicOrder, setDeleteTargetPublicOrder] =
+    useState<PublicOrder | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
 
   const showNotice = useCallback((message: string) => {
@@ -251,6 +547,10 @@ function MainApp() {
     window.setTimeout(() => {
       setSyncNotice((prev) => (prev === message ? null : prev));
     }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return subscribeAppRoute(setAppRoute);
   }, []);
 
   useEffect(() => {
@@ -265,6 +565,11 @@ function MainApp() {
     Boolean(user) &&
     Boolean(user?.emailVerified) &&
     user?.email?.toLowerCase() === OWNER_EMAIL.toLowerCase();
+
+  const isStorefrontCatalogOwner =
+    Boolean(user) &&
+    Boolean(user?.emailVerified) &&
+    user?.email?.toLowerCase() === STOREFRONT_OWNER_EMAIL.toLowerCase();
 
   useEffect(() => {
     if (!isOnline) {
@@ -285,7 +590,7 @@ function MainApp() {
       setAccessChecked(true);
       return;
     }
-    if (isAdmin) {
+    if (isAdmin || isStorefrontCatalogOwner) {
       setIsAllowlistedUser(true);
       setAccessChecked(true);
       return;
@@ -354,8 +659,23 @@ function MainApp() {
     Boolean(user) && Boolean(user?.emailVerified) && (isAdmin || isAllowlistedUser);
 
   useEffect(() => {
-    if (!authReady || !accessChecked || !isAuthorizedStoreUser || !user) {
+    if (
+      appRoute !== 'panel' ||
+      !authReady ||
+      !accessChecked ||
+      !isAuthorizedStoreUser ||
+      !panelLoginUnlocked ||
+      !user
+    ) {
       setProducts([]);
+      setPublicProducts([]);
+      setPublicOrders([]);
+      setPromoCodes([]);
+      setStorefrontSourceProducts(null);
+      setStorefrontSourceCategories([]);
+      setStorefrontMeta({ ...DEFAULT_STOREFRONT_META, ownerId: '', ownerEmail: '' });
+      setStorefrontLoaded({ products: false, meta: false });
+      autoSeededStorefrontRef.current = false;
       setCategories([]);
       setSales([]);
       setDebts([]);
@@ -378,30 +698,9 @@ function MainApp() {
     const unsubProducts = onSnapshot(
       productsQuery,
       (snapshot) => {
-        const list: Product[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            name: String(data.name || ''),
-            barcode: String(data.barcode || ''),
-            barcodeFormat: String(data.barcodeFormat || 'MANUAL'),
-            category: String(data.category || 'Digər'),
-            brand: typeof data.brand === 'string' ? data.brand : undefined,
-            quantity: typeof data.quantity === 'number' ? data.quantity : 0,
-            unit: String(data.unit || 'ədəd'),
-            purchasePrice:
-              typeof data.purchasePrice === 'number' ? data.purchasePrice : undefined,
-            salePrice: typeof data.salePrice === 'number' ? data.salePrice : 0,
-            minStock: typeof data.minStock === 'number' ? data.minStock : undefined,
-            shelfLocation:
-              typeof data.shelfLocation === 'string' ? data.shelfLocation : undefined,
-            notes: typeof data.notes === 'string' ? data.notes : undefined,
-            icon: isValidStationeryIconId(data.icon) ? data.icon : undefined,
-            ownerId: String(data.ownerId || ''),
-            createdAt: data.createdAt || null,
-            updatedAt: data.updatedAt || null,
-          };
-        });
+        const list: Product[] = snapshot.docs.map((d) =>
+          mapFirestoreProductDoc(d.id, d.data() as Record<string, unknown>)
+        );
         setProducts(list);
         setDataLoading(false);
       },
@@ -418,15 +717,9 @@ function MainApp() {
     const unsubCategories = onSnapshot(
       categoriesQuery,
       (snapshot) => {
-        const list: CategoryItem[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            name: String(data.name || ''),
-            ownerId: String(data.ownerId || ''),
-            createdAt: data.createdAt || null,
-          };
-        });
+        const list: CategoryItem[] = snapshot.docs.map((d) =>
+          mapFirestoreCategoryDoc(d.id, d.data() as Record<string, unknown>)
+        );
         setCategories(list);
       },
       (error) => {
@@ -465,7 +758,8 @@ function MainApp() {
               data.paymentMethod === 'card' ||
               data.paymentMethod === 'c2c' ||
               data.paymentMethod === 'cash' ||
-              data.paymentMethod === 'mobile'
+              data.paymentMethod === 'mobile' ||
+              data.paymentMethod === 'transfer'
                 ? data.paymentMethod
                 : undefined,
             cashierEmail:
@@ -671,8 +965,349 @@ function MainApp() {
       }
     );
 
+    const publicProductsPath = 'public_products';
+    const publicProductsQuery = isAdmin
+      ? query(collection(db, publicProductsPath), limit(500))
+      : query(collection(db, publicProductsPath), where('ownerId', '==', user.uid));
+    const unsubPublicProducts = onSnapshot(
+      publicProductsQuery,
+      (snapshot) => {
+        const list: PublicProduct[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const stockQty =
+            typeof data.stockQuantity === 'number' ? data.stockQuantity : 0;
+          return {
+            id: d.id,
+            productId: String(data.productId || d.id),
+            name: String(data.name || ''),
+            category: String(data.category || 'Digər'),
+            brand: typeof data.brand === 'string' ? data.brand : undefined,
+            unit: String(data.unit || 'ədəd'),
+            salePrice: typeof data.salePrice === 'number' ? data.salePrice : 0,
+            stockQuantity: stockQty,
+            inStock:
+              typeof data.inStock === 'boolean' ? data.inStock : stockQty > 0,
+            icon: isValidStationeryIconId(data.icon) ? data.icon : undefined,
+            sku: typeof data.sku === 'string' && data.sku ? data.sku : undefined,
+            subCategory:
+              typeof data.subCategory === 'string' && data.subCategory
+                ? data.subCategory
+                : undefined,
+            usageScope:
+              data.usageScope === 'school' ||
+              data.usageScope === 'office' ||
+              data.usageScope === 'both'
+                ? data.usageScope
+                : undefined,
+            compareAtPrice:
+              typeof data.compareAtPrice === 'number'
+                ? data.compareAtPrice
+                : undefined,
+            wholesalePrice:
+              typeof data.wholesalePrice === 'number'
+                ? data.wholesalePrice
+                : undefined,
+            wholesaleMinQty:
+              typeof data.wholesaleMinQty === 'number'
+                ? data.wholesaleMinQty
+                : undefined,
+            bulkPrice:
+              typeof data.bulkPrice === 'number' ? data.bulkPrice : undefined,
+            isBestSeller: Boolean(data.isBestSeller),
+            isNewArrival: Boolean(data.isNewArrival),
+            isBundle: Boolean(data.isBundle),
+            dimensions:
+              typeof data.dimensions === 'string' && data.dimensions
+                ? data.dimensions
+                : undefined,
+            color:
+              typeof data.color === 'string' && data.color ? data.color : undefined,
+            packSize:
+              typeof data.packSize === 'string' && data.packSize
+                ? data.packSize
+                : undefined,
+            originCountry:
+              typeof data.originCountry === 'string' && data.originCountry
+                ? data.originCountry
+                : undefined,
+            description:
+              typeof data.description === 'string' && data.description
+                ? data.description
+                : undefined,
+            imageKey:
+              typeof data.imageKey === 'string' && data.imageKey
+                ? data.imageKey
+                : undefined,
+            imageUrl:
+              typeof data.imageUrl === 'string' && data.imageUrl
+                ? data.imageUrl
+                : undefined,
+            imageDataUrl:
+              typeof data.imageDataUrl === 'string' && data.imageDataUrl
+                ? data.imageDataUrl
+                : undefined,
+            visible: typeof data.visible === 'boolean' ? data.visible : true,
+            ownerId: String(data.ownerId || ''),
+            ownerEmail:
+              typeof data.ownerEmail === 'string' && data.ownerEmail
+                ? data.ownerEmail.toLowerCase()
+                : undefined,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        setPublicProducts(list);
+        setStorefrontLoaded((prev) => ({ ...prev, products: true }));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, publicProductsPath);
+      }
+    );
+
+    const storefrontMetaPath = 'storefront_meta/main';
+    const unsubStorefrontMeta = onSnapshot(
+      doc(db, 'storefront_meta', 'main'),
+      (snap) => {
+        if (!snap.exists()) {
+          setStorefrontMeta({
+            ...DEFAULT_STOREFRONT_META,
+            ownerId: '',
+            ownerEmail: '',
+          });
+        } else {
+          const data = snap.data();
+          const brands = Array.isArray(data.brands)
+            ? data.brands
+                .filter((b): b is string => typeof b === 'string' && b.trim().length > 0)
+                .map((b) => b.trim().slice(0, FIELD_LIMITS.BRAND_MAX))
+            : [];
+          const storefrontCategories: StorefrontCategoryConfig[] = Array.isArray(
+            data.storefrontCategories
+          )
+            ? data.storefrontCategories
+                .filter(
+                  (c): c is { name: string; subCategories?: unknown } =>
+                    Boolean(c) && typeof c === 'object' && typeof (c as { name?: unknown }).name === 'string'
+                )
+                .map((c) => ({
+                  name: c.name.trim().slice(0, FIELD_LIMITS.CATEGORY_MAX),
+                  subCategories: Array.isArray(c.subCategories)
+                    ? c.subCategories
+                        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+                        .map((s) => s.trim().slice(0, FIELD_LIMITS.SUBCATEGORY_MAX))
+                    : [],
+                }))
+                .filter((c) => c.name.length > 0)
+            : [];
+          setStorefrontMeta({
+            storeName:
+              typeof data.storeName === 'string' && data.storeName.trim()
+                ? data.storeName.trim()
+                : DEFAULT_STOREFRONT_META.storeName,
+            subtitle:
+              typeof data.subtitle === 'string' && data.subtitle.trim()
+                ? data.subtitle.trim()
+                : DEFAULT_STOREFRONT_META.subtitle,
+            address: typeof data.address === 'string' ? data.address.trim() : '',
+            phone: typeof data.phone === 'string' ? data.phone.trim() : '',
+            whatsapp: typeof data.whatsapp === 'string' ? data.whatsapp.trim() : '',
+            workingHours:
+              typeof data.workingHours === 'string' && data.workingHours.trim()
+                ? data.workingHours.trim()
+                : DEFAULT_STOREFRONT_META.workingHours,
+            heroHeadline:
+              typeof data.heroHeadline === 'string' && data.heroHeadline.trim()
+                ? data.heroHeadline.trim()
+                : DEFAULT_STOREFRONT_META.heroHeadline,
+            heroSubtext:
+              typeof data.heroSubtext === 'string' && data.heroSubtext.trim()
+                ? data.heroSubtext.trim()
+                : DEFAULT_STOREFRONT_META.heroSubtext,
+            showOutOfStock: Boolean(data.showOutOfStock),
+            courierFee:
+              typeof data.courierFee === 'number' && Number.isFinite(data.courierFee)
+                ? data.courierFee
+                : DEFAULT_STOREFRONT_META.courierFee,
+            freeCourierThreshold:
+              typeof data.freeCourierThreshold === 'number' &&
+              Number.isFinite(data.freeCourierThreshold)
+                ? data.freeCourierThreshold
+                : DEFAULT_STOREFRONT_META.freeCourierThreshold,
+            brands,
+            storefrontCategories,
+            promoBannerEnabled: Boolean(data.promoBannerEnabled),
+            promoBannerBadge:
+              typeof data.promoBannerBadge === 'string' && data.promoBannerBadge.trim()
+                ? data.promoBannerBadge.trim()
+                : DEFAULT_STOREFRONT_META.promoBannerBadge,
+            promoBannerText:
+              typeof data.promoBannerText === 'string' ? data.promoBannerText.trim() : '',
+            promoBannerLink:
+              typeof data.promoBannerLink === 'string' ? data.promoBannerLink.trim() : '',
+            ownerId: String(data.ownerId || ''),
+            ownerEmail:
+              typeof data.ownerEmail === 'string' ? data.ownerEmail.toLowerCase() : '',
+            updatedAt: data.updatedAt || null,
+          });
+        }
+        setStorefrontLoaded((prev) => ({ ...prev, meta: true }));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, storefrontMetaPath);
+      }
+    );
+
+    const promoCodesPath = 'promo_codes';
+    const unsubPromoCodes = onSnapshot(
+      query(collection(db, promoCodesPath), limit(100)),
+      (snapshot) => {
+        const list: PromoCodeRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            code: String(data.code || d.id),
+            label: String(data.label || ''),
+            percent: typeof data.percent === 'number' ? data.percent : 0,
+            minSubtotal: typeof data.minSubtotal === 'number' ? data.minSubtotal : 0,
+            expiresAt:
+              typeof data.expiresAt === 'string' && data.expiresAt
+                ? data.expiresAt
+                : undefined,
+            usageLimit:
+              typeof data.usageLimit === 'number' && data.usageLimit > 0
+                ? data.usageLimit
+                : undefined,
+            usedCount: typeof data.usedCount === 'number' ? data.usedCount : 0,
+            active: Boolean(data.active),
+            ownerId: String(data.ownerId || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        list.sort((a, b) => {
+          const aMs = a.createdAt?.toMillis?.() ?? 0;
+          const bMs = b.createdAt?.toMillis?.() ?? 0;
+          if (aMs !== bMs) return bMs - aMs;
+          return a.code.localeCompare(b.code);
+        });
+        setPromoCodes(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, promoCodesPath);
+      }
+    );
+
+    const publicOrdersPath = 'public_orders';
+    const publicOrdersQuery = isAdmin
+      ? query(collection(db, publicOrdersPath), limit(120))
+      : query(
+          collection(db, publicOrdersPath),
+          where('storeOwnerId', '==', user.uid),
+          limit(120)
+        );
+    const unsubPublicOrders = onSnapshot(
+      publicOrdersQuery,
+      (snapshot) => {
+        const list: PublicOrder[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const rawItems = Array.isArray(data.items)
+            ? (data.items as Array<Record<string, unknown>>)
+            : [];
+          const items: PublicOrderItem[] = rawItems.map((it) => ({
+            productId: String(it.productId || ''),
+            productName: String(it.productName || ''),
+            unit: String(it.unit || 'ədəd'),
+            quantity: typeof it.quantity === 'number' ? it.quantity : 0,
+            unitPrice: typeof it.unitPrice === 'number' ? it.unitPrice : 0,
+            lineTotal: typeof it.lineTotal === 'number' ? it.lineTotal : 0,
+          }));
+          const status: PublicOrderStatus =
+            data.status === 'confirmed' ||
+            data.status === 'preparing' ||
+            data.status === 'shipping' ||
+            data.status === 'completed' ||
+            data.status === 'cancelled'
+              ? data.status
+              : 'new';
+          return {
+            id: d.id,
+            orderNumber: String(data.orderNumber || d.id),
+            storeOwnerId: String(data.storeOwnerId || ''),
+            customerName: String(data.customerName || ''),
+            customerPhone: String(data.customerPhone || ''),
+            deliveryAddress:
+              typeof data.deliveryAddress === 'string' && data.deliveryAddress
+                ? data.deliveryAddress
+                : undefined,
+            note:
+              typeof data.note === 'string' && data.note ? data.note : undefined,
+            items,
+            itemCount: typeof data.itemCount === 'number' ? data.itemCount : 0,
+            totalAmount:
+              typeof data.totalAmount === 'number' ? data.totalAmount : 0,
+            status,
+            stockDeducted: Boolean(data.stockDeducted),
+            customerType:
+              data.customerType === 'corporate' ? 'corporate' : 'retail',
+            companyName:
+              typeof data.companyName === 'string' && data.companyName
+                ? data.companyName
+                : undefined,
+            companyTaxId:
+              typeof data.companyTaxId === 'string' && data.companyTaxId
+                ? data.companyTaxId
+                : undefined,
+            contactPerson:
+              typeof data.contactPerson === 'string' && data.contactPerson
+                ? data.contactPerson
+                : undefined,
+            requiresEInvoice: Boolean(data.requiresEInvoice),
+            deliveryMethod:
+              data.deliveryMethod === 'courier' || data.deliveryMethod === 'pickup'
+                ? data.deliveryMethod
+                : undefined,
+            paymentMethod:
+              data.paymentMethod === 'cash_on_delivery' ||
+              data.paymentMethod === 'online_card' ||
+              data.paymentMethod === 'bank_transfer'
+                ? data.paymentMethod
+                : undefined,
+            promoCode:
+              typeof data.promoCode === 'string' && data.promoCode
+                ? data.promoCode
+                : undefined,
+            discountAmount:
+              typeof data.discountAmount === 'number'
+                ? data.discountAmount
+                : undefined,
+            deliveryFee:
+              typeof data.deliveryFee === 'number' ? data.deliveryFee : undefined,
+            subtotalAmount:
+              typeof data.subtotalAmount === 'number'
+                ? data.subtotalAmount
+                : undefined,
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        list.sort((a, b) => {
+          const aMs = a.createdAt?.toMillis?.() ?? 0;
+          const bMs = b.createdAt?.toMillis?.() ?? 0;
+          if (aMs !== bMs) return bMs - aMs;
+          return b.id.localeCompare(a.id);
+        });
+        setPublicOrders(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, publicOrdersPath);
+      }
+    );
+
     return () => {
       unsubProducts();
+      unsubPublicProducts();
+      unsubStorefrontMeta();
+      unsubPromoCodes();
+      unsubPublicOrders();
       unsubCategories();
       unsubSales();
       unsubDebts();
@@ -680,13 +1315,623 @@ function MainApp() {
       unsubReceiptSettings();
       if (unsubAuthUsers) unsubAuthUsers();
     };
-  }, [authReady, accessChecked, isAuthorizedStoreUser, isAdmin, user]);
+  }, [
+    appRoute,
+    authReady,
+    accessChecked,
+    isAuthorizedStoreUser,
+    panelLoginUnlocked,
+    isAdmin,
+    user,
+  ]);
 
-  const handleSignIn = async () => {
+  // Live listener for storefront owner's products & categories when super-admin is logged in
+  useEffect(() => {
+    const ownerUid = storefrontMeta.ownerId;
+    if (
+      appRoute !== 'panel' ||
+      !authReady ||
+      !isAuthorizedStoreUser ||
+      !panelLoginUnlocked ||
+      !isAdmin ||
+      isStorefrontCatalogOwner ||
+      !user ||
+      !ownerUid ||
+      ownerUid === user.uid
+    ) {
+      if (!isAdmin || isStorefrontCatalogOwner) {
+        setStorefrontSourceProducts(null);
+        setStorefrontSourceCategories([]);
+      }
+      return;
+    }
+
+    const unsubSourceProducts = onSnapshot(
+      query(collection(db, 'products'), where('ownerId', '==', ownerUid), limit(500)),
+      (snapshot) => {
+        const list = snapshot.docs.map((d) =>
+          mapFirestoreProductDoc(d.id, d.data() as Record<string, unknown>)
+        );
+        setStorefrontSourceProducts(list);
+      },
+      (error) => {
+        console.error('Storefront owner products live sync skipped:', error);
+      }
+    );
+
+    const unsubSourceCategories = onSnapshot(
+      query(collection(db, 'categories'), where('ownerId', '==', ownerUid), limit(200)),
+      (snapshot) => {
+        const list = snapshot.docs.map((d) =>
+          mapFirestoreCategoryDoc(d.id, d.data() as Record<string, unknown>)
+        );
+        setStorefrontSourceCategories(list);
+      },
+      (error) => {
+        console.error('Storefront owner categories live sync skipped:', error);
+      }
+    );
+
+    return () => {
+      unsubSourceProducts();
+      unsubSourceCategories();
+    };
+  }, [
+    appRoute,
+    authReady,
+    isAuthorizedStoreUser,
+    panelLoginUnlocked,
+    isAdmin,
+    isStorefrontCatalogOwner,
+    user,
+    storefrontMeta.ownerId,
+  ]);
+
+  const syncProductsToPublicCatalog = useCallback(
+    async (
+      sourceProducts: Product[],
+      existingPublic: PublicProduct[],
+      ownerUid: string,
+      onlyDiff = true,
+      ownerEmail: string = STOREFRONT_OWNER_EMAIL
+    ): Promise<number> => {
+      const normalizedEmail = ownerEmail.toLowerCase();
+      const existingMap = new Map(existingPublic.map((item) => [item.id, item]));
+      const toWrite: Array<{ id: string; payload: Record<string, unknown> }> = [];
+
+      const validOwnerUid = ownerUid.trim();
+      if (!validOwnerUid) return 0;
+
+      for (const prod of sourceProducts) {
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(prod.id)) continue;
+        const currentPub = existingMap.get(prod.id);
+        const stockQty = clampNonNegativeMetric(prod.quantity, 2) ?? 0;
+        const salePrice = clampNonNegativeMetric(prod.salePrice, 2) ?? 0;
+        const brandVal = prod.brand?.trim() || undefined;
+        const iconVal = prod.icon;
+        const visible = currentPub ? currentPub.visible : true;
+
+        const needsUpdate =
+          !onlyDiff ||
+          !currentPub ||
+          currentPub.ownerId !== validOwnerUid ||
+          currentPub.ownerEmail?.toLowerCase() !== normalizedEmail ||
+          currentPub.name !== (prod.name.trim() || 'Adsız məhsul').slice(0, 160) ||
+          currentPub.category !== (prod.category.trim() || 'Digər').slice(0, 64) ||
+          (currentPub.brand || undefined) !== brandVal ||
+          currentPub.unit !== (prod.unit.trim() || 'ədəd').slice(0, 24) ||
+          Math.abs(currentPub.salePrice - salePrice) > 0.001 ||
+          Math.abs(currentPub.stockQuantity - stockQty) > 0.001 ||
+          currentPub.inStock !== (stockQty > 0) ||
+          currentPub.icon !== iconVal ||
+          (currentPub.sku || undefined) !== (prod.barcode?.trim() || undefined) ||
+          (currentPub.subCategory || undefined) !== (prod.subCategory?.trim() || undefined) ||
+          currentPub.wholesalePrice !== prod.wholesalePrice ||
+          currentPub.wholesaleMinQty !== prod.wholesaleMinQty ||
+          currentPub.bulkPrice !== prod.bulkPrice ||
+          currentPub.compareAtPrice !== prod.compareAtPrice ||
+          currentPub.usageScope !== prod.usageScope ||
+          (currentPub.dimensions || undefined) !== (prod.dimensions?.trim() || undefined) ||
+          (currentPub.color || undefined) !== (prod.color?.trim() || undefined) ||
+          (currentPub.packSize || undefined) !== (prod.packSize?.trim() || undefined) ||
+          (currentPub.originCountry || undefined) !== (prod.originCountry?.trim() || undefined) ||
+          (currentPub.description || undefined) !== (prod.notes?.trim() || undefined) ||
+          (currentPub.imageUrl || undefined) !== (prod.imageUrl?.trim() || undefined) ||
+          (currentPub.imageDataUrl || undefined) !== (prod.imageDataUrl || undefined) ||
+          Boolean(currentPub.isBestSeller) !== Boolean(prod.isBestSeller) ||
+          Boolean(currentPub.isNewArrival) !== Boolean(prod.isNewArrival) ||
+          Boolean(currentPub.isBundle) !== Boolean(prod.isBundle);
+
+        if (needsUpdate) {
+          toWrite.push({
+            id: prod.id,
+            payload: buildPublicProductPayload(
+              prod,
+              visible,
+              validOwnerUid,
+              normalizedEmail
+            ),
+          });
+        }
+      }
+
+      // Keep batch size small (<= 8) so Firestore security rule evaluations never exceed per-request get/exists limits
+      const CHUNK_SIZE = 8;
+      for (let i = 0; i < toWrite.length; i += CHUNK_SIZE) {
+        const slice = toWrite.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const item of slice) {
+          batch.set(doc(db, 'public_products', item.id), item.payload);
+        }
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.WRITE,
+          'public_products:sync',
+          10000
+        );
+      }
+
+      return toWrite.length;
+    },
+    []
+  );
+
+  const buildStorefrontMetaPayload = useCallback(
+    (
+      overrides: Partial<Omit<StorefrontMeta, 'updatedAt'>>,
+      fallbackOwnerId: string,
+      fallbackOwnerEmail: string = STOREFRONT_OWNER_EMAIL
+    ): Record<string, unknown> => {
+      const cur = storefrontMetaRef.current;
+      const rs = receiptSettingsRef.current;
+      const effectiveOwnerId = (overrides.ownerId ?? cur.ownerId ?? fallbackOwnerId).trim();
+      const effectiveOwnerEmail = (
+        overrides.ownerEmail ??
+        cur.ownerEmail ??
+        fallbackOwnerEmail
+      )
+        .trim()
+        .toLowerCase();
+
+      const storeName = (
+        overrides.storeName ??
+        (cur.ownerId ? cur.storeName : rs.storeName || DEFAULT_STOREFRONT_META.storeName)
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.STORE_NAME_MAX);
+
+      const subtitle = (
+        overrides.subtitle ??
+        (cur.ownerId ? cur.subtitle : rs.subtitle || DEFAULT_STOREFRONT_META.subtitle)
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.SUBTITLE_MAX);
+
+      const address = (overrides.address ?? cur.address ?? rs.address ?? '')
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.ADDRESS_MAX);
+      const phone = (overrides.phone ?? cur.phone ?? rs.phone ?? '')
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.PHONE_MAX);
+      const whatsapp = (overrides.whatsapp ?? cur.whatsapp ?? '')
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.WHATSAPP_MAX);
+      const workingHours = (
+        overrides.workingHours ??
+        cur.workingHours ??
+        DEFAULT_STOREFRONT_META.workingHours
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.WORKING_HOURS_MAX);
+      const heroHeadline = (
+        overrides.heroHeadline ??
+        cur.heroHeadline ??
+        DEFAULT_STOREFRONT_META.heroHeadline
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.HERO_HEADLINE_MAX);
+      const heroSubtext = (
+        overrides.heroSubtext ??
+        cur.heroSubtext ??
+        DEFAULT_STOREFRONT_META.heroSubtext
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.HERO_SUBTEXT_MAX);
+
+      const courierFee = clampNonNegativeMetric(
+        overrides.courierFee ?? cur.courierFee ?? DEFAULT_STOREFRONT_META.courierFee,
+        2
+      );
+      const freeCourierThreshold = clampNonNegativeMetric(
+        overrides.freeCourierThreshold ??
+          cur.freeCourierThreshold ??
+          DEFAULT_STOREFRONT_META.freeCourierThreshold,
+        2
+      );
+      const brands = Array.from(
+        new Set(
+          (overrides.brands ?? cur.brands ?? [])
+            .map((b) => b.trim().slice(0, FIELD_LIMITS.BRAND_MAX))
+            .filter(Boolean)
+        )
+      ).slice(0, 80);
+
+      const storefrontCategories = (
+        overrides.storefrontCategories ??
+        cur.storefrontCategories ??
+        []
+      )
+        .map((c) => ({
+          name: c.name.trim().slice(0, FIELD_LIMITS.CATEGORY_MAX),
+          subCategories: Array.from(
+            new Set(
+              (c.subCategories || [])
+                .map((s) => s.trim().slice(0, FIELD_LIMITS.SUBCATEGORY_MAX))
+                .filter(Boolean)
+            )
+          ).slice(0, 30),
+        }))
+        .filter((c) => c.name.length > 0)
+        .slice(0, 40);
+
+      const promoBannerEnabled = Boolean(
+        overrides.promoBannerEnabled ?? cur.promoBannerEnabled
+      );
+      const promoBannerBadge = (
+        overrides.promoBannerBadge ??
+        cur.promoBannerBadge ??
+        DEFAULT_STOREFRONT_META.promoBannerBadge ??
+        'AKSİYA'
+      )
+        .trim()
+        .slice(0, 40);
+      const promoBannerText = (
+        overrides.promoBannerText ??
+        cur.promoBannerText ??
+        ''
+      )
+        .trim()
+        .slice(0, 200);
+      const promoBannerLink = (
+        overrides.promoBannerLink ??
+        cur.promoBannerLink ??
+        ''
+      )
+        .trim()
+        .slice(0, 120);
+
+      const payload: Record<string, unknown> = {
+        storeName: storeName || DEFAULT_STOREFRONT_META.storeName,
+        subtitle,
+        workingHours,
+        heroHeadline,
+        heroSubtext,
+        showOutOfStock: Boolean(overrides.showOutOfStock ?? cur.showOutOfStock),
+        courierFee: courierFee ?? 5,
+        freeCourierThreshold: freeCourierThreshold ?? 100,
+        brands,
+        storefrontCategories,
+        promoBannerEnabled,
+        promoBannerBadge,
+        promoBannerText,
+        promoBannerLink,
+        ownerId: effectiveOwnerId,
+        ownerEmail: effectiveOwnerEmail,
+        updatedAt: serverTimestamp(),
+      };
+      if (address) payload.address = address;
+      if (phone) payload.phone = phone;
+      if (whatsapp) payload.whatsapp = whatsapp;
+      return payload;
+    },
+    []
+  );
+
+  const upsertStorefrontMetaOwnership = useCallback(
+    async (ownerUid: string, ownerEmail: string) => {
+      const currentMeta = storefrontMetaRef.current;
+      const payload = buildStorefrontMetaPayload(
+        {
+          ownerId: ownerUid,
+          ownerEmail: ownerEmail.toLowerCase(),
+        },
+        ownerUid,
+        ownerEmail
+      );
+
+      await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), payload),
+        currentMeta.ownerId ? OperationType.UPDATE : OperationType.CREATE,
+        'storefront_meta/main',
+        10000
+      );
+    },
+    [buildStorefrontMetaPayload]
+  );
+
+  const resolveTargetStorefrontCatalog = useCallback(async (): Promise<{
+    uid: string;
+    products: Product[];
+  } | null> => {
+    if (!user) return null;
+    const targetEmail = STOREFRONT_OWNER_EMAIL.toLowerCase();
+    let targetUid = '';
+
+    try {
+      const authSnap = await getDoc(doc(db, 'authorized_users', targetEmail));
+      if (authSnap.exists()) {
+        const uidVal = authSnap.data()?.uid;
+        if (typeof uidVal === 'string' && uidVal.trim()) {
+          targetUid = uidVal.trim();
+        }
+      }
+    } catch {
+      // Ignore allowlist UID lookup error and try fallbacks
+    }
+
+    if (
+      !targetUid &&
+      storefrontMetaRef.current.ownerEmail?.toLowerCase() === targetEmail &&
+      storefrontMetaRef.current.ownerId
+    ) {
+      targetUid = storefrontMetaRef.current.ownerId;
+    }
+
+    if (!targetUid) {
+      try {
+        const salesSnap = await getDocs(
+          query(
+            collection(db, 'sales'),
+            where('cashierEmail', '==', targetEmail),
+            limit(1)
+          )
+        );
+        if (!salesSnap.empty) {
+          const ownerVal = salesSnap.docs[0].data()?.ownerId;
+          if (typeof ownerVal === 'string' && ownerVal.trim()) {
+            targetUid = ownerVal.trim();
+          }
+        }
+      } catch {
+        // Continue to next lookup
+      }
+    }
+
+    if (!targetUid) {
+      try {
+        const stocktakeSnap = await getDocs(
+          query(
+            collection(db, 'stocktakes'),
+            where('createdByEmail', '==', targetEmail),
+            limit(1)
+          )
+        );
+        if (!stocktakeSnap.empty) {
+          const ownerVal = stocktakeSnap.docs[0].data()?.ownerId;
+          if (typeof ownerVal === 'string' && ownerVal.trim()) {
+            targetUid = ownerVal.trim();
+          }
+        }
+      } catch {
+        // Continue to next lookup
+      }
+    }
+
+    if (targetUid) {
+      const prodSnap = await getDocs(
+        query(collection(db, 'products'), where('ownerId', '==', targetUid), limit(500))
+      );
+      const list = prodSnap.docs.map((d) =>
+        mapFirestoreProductDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      return { uid: targetUid, products: list };
+    }
+
+    const otherSnap = await getDocs(
+      query(collection(db, 'products'), where('ownerId', '!=', user.uid), limit(500))
+    );
+    if (otherSnap.empty) {
+      return null;
+    }
+    const byOwner = new Map<string, Product[]>();
+    for (const d of otherSnap.docs) {
+      const mapped = mapFirestoreProductDoc(d.id, d.data() as Record<string, unknown>);
+      if (!mapped.ownerId) continue;
+      const arr = byOwner.get(mapped.ownerId) || [];
+      arr.push(mapped);
+      byOwner.set(mapped.ownerId, arr);
+    }
+    let bestUid = '';
+    let bestProducts: Product[] = [];
+    for (const [uidKey, arr] of byOwner.entries()) {
+      if (arr.length > bestProducts.length) {
+        bestUid = uidKey;
+        bestProducts = arr;
+      }
+    }
+    if (!bestUid) return null;
+    return { uid: bestUid, products: bestProducts };
+  }, [user]);
+
+  const syncTargetAdminCatalogAsSuperAdmin = useCallback(
+    async (onlyDiff: boolean): Promise<{ found: boolean; updatedCount: number }> => {
+      if (!user || !isAdmin || isStorefrontCatalogOwner) {
+        return { found: false, updatedCount: 0 };
+      }
+      const resolved = await resolveTargetStorefrontCatalog();
+      if (!resolved) {
+        setStorefrontSourceProducts([]);
+        return { found: false, updatedCount: 0 };
+      }
+
+      setStorefrontSourceProducts(resolved.products);
+
+      if (
+        storefrontMetaRef.current.ownerId !== resolved.uid ||
+        storefrontMetaRef.current.ownerEmail?.toLowerCase() !==
+          STOREFRONT_OWNER_EMAIL.toLowerCase()
+      ) {
+        await upsertStorefrontMetaOwnership(resolved.uid, STOREFRONT_OWNER_EMAIL);
+      }
+
+      const stalePublic = publicProductsRef.current.filter(
+        (pub) =>
+          (pub.ownerId !== resolved.uid ||
+            !resolved.products.some((src) => src.id === pub.id)) &&
+          !productsRef.current.some((src) => src.id === pub.id)
+      );
+      const CHUNK_SIZE = 50;
+      for (let i = 0; i < stalePublic.length; i += CHUNK_SIZE) {
+        const slice = stalePublic.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const item of slice) {
+          batch.delete(doc(db, 'public_products', item.id));
+        }
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.DELETE,
+          'public_products:cleanup',
+          10000
+        );
+      }
+
+      const updatedCount = await syncProductsToPublicCatalog(
+        resolved.products,
+        publicProductsRef.current.filter((p) => p.ownerId === resolved.uid),
+        resolved.uid,
+        onlyDiff,
+        STOREFRONT_OWNER_EMAIL
+      );
+      return { found: true, updatedCount: updatedCount + stalePublic.length };
+    },
+    [
+      user,
+      isAdmin,
+      isStorefrontCatalogOwner,
+      resolveTargetStorefrontCatalog,
+      upsertStorefrontMetaOwnership,
+      syncProductsToPublicCatalog,
+    ]
+  );
+
+  // Record storefront owner's UID on authorized_users doc when they sign in
+  useEffect(() => {
+    if (
+      appRoute !== 'panel' ||
+      !panelLoginUnlocked ||
+      !isStorefrontCatalogOwner ||
+      !user ||
+      recordedStorefrontUidRef.current === user.uid
+    ) {
+      return;
+    }
+    recordedStorefrontUidRef.current = user.uid;
+    const emailKey = STOREFRONT_OWNER_EMAIL.toLowerCase();
+    const recordUid = async () => {
+      try {
+        const ref = doc(db, 'authorized_users', emailKey);
+        const snap = await getDoc(ref);
+        if (!snap.exists()) {
+          await setDoc(ref, {
+            email: emailKey,
+            label: 'Sayt Admini',
+            uid: user.uid,
+            addedBy: user.uid,
+            createdAt: serverTimestamp(),
+          });
+        } else if (snap.data()?.uid !== user.uid) {
+          await updateDoc(ref, { uid: user.uid });
+        }
+      } catch (err) {
+        console.error('Could not record storefront owner UID:', err);
+      }
+    };
+    void recordUid();
+  }, [appRoute, panelLoginUnlocked, isStorefrontCatalogOwner, user]);
+
+  // Auto-seed storefront_meta/main and sync target storefront admin catalog once per session
+  useEffect(() => {
+    if (
+      appRoute !== 'panel' ||
+      !panelLoginUnlocked ||
+      !isAuthorizedStoreUser ||
+      !user ||
+      dataLoading ||
+      !storefrontLoaded.products ||
+      !storefrontLoaded.meta ||
+      autoSeededStorefrontRef.current
+    ) {
+      return;
+    }
+
+    autoSeededStorefrontRef.current = true;
+
+    const runInitialSync = async () => {
+      try {
+        if (isStorefrontCatalogOwner) {
+          if (
+            !storefrontMetaRef.current.ownerId ||
+            storefrontMetaRef.current.ownerId !== user.uid ||
+            storefrontMetaRef.current.ownerEmail?.toLowerCase() !==
+              STOREFRONT_OWNER_EMAIL.toLowerCase()
+          ) {
+            await upsertStorefrontMetaOwnership(user.uid, STOREFRONT_OWNER_EMAIL);
+          }
+
+          if (productsRef.current.length > 0) {
+            await syncProductsToPublicCatalog(
+              productsRef.current,
+              publicProductsRef.current,
+              user.uid,
+              true,
+              STOREFRONT_OWNER_EMAIL
+            );
+          }
+        } else if (isAdmin) {
+          const result = await syncTargetAdminCatalogAsSuperAdmin(true);
+          if (result.found && result.updatedCount > 0) {
+            showNotice(
+              `${STOREFRONT_OWNER_EMAIL} bazası saytla sinxronlaşdırıldı (${result.updatedCount} yeniləmə)`
+            );
+          }
+        }
+      } catch (err) {
+        console.error('Initial storefront auto-sync skipped:', err);
+      }
+    };
+
+    void runInitialSync();
+  }, [
+    appRoute,
+    panelLoginUnlocked,
+    isAuthorizedStoreUser,
+    isAdmin,
+    isStorefrontCatalogOwner,
+    user,
+    dataLoading,
+    storefrontLoaded.products,
+    storefrontLoaded.meta,
+    upsertStorefrontMetaOwnership,
+    syncProductsToPublicCatalog,
+    syncTargetAdminCatalogAsSuperAdmin,
+    showNotice,
+  ]);
+
+  const handleSignIn = async (loginHintEmail?: string) => {
     setAuthError(null);
     setAuthBusy(true);
     try {
+      if (loginHintEmail) {
+        googleProvider.setCustomParameters({
+          prompt: 'select_account',
+          login_hint: loginHintEmail,
+        });
+      } else {
+        googleProvider.setCustomParameters({ prompt: 'select_account' });
+      }
       await signInWithPopup(auth, googleProvider);
+      setPanelLoginUnlocked(true);
+      setActiveView('home');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('popup-closed-by-user')) {
@@ -699,7 +1944,60 @@ function MainApp() {
     }
   };
 
+  const handleServerAuthenticated = useCallback((session: ServerAuthSession) => {
+    setServerAuthSession(session);
+    if (session.role === 'admin') {
+      setPanelLoginUnlocked(true);
+      setActiveView('home');
+    }
+  }, []);
+
+  const handleStorefrontAuthSuccess = useCallback(
+    async (session: ServerAuthSession) => {
+      setServerAuthSession(session);
+      if (session.role === 'admin') {
+        setPanelLoginUnlocked(true);
+        setActiveView('home');
+        navigateAppRoute('panel');
+        if (!user || !isAuthorizedStoreUser) {
+          await handleSignIn(session.email);
+        }
+      }
+    },
+    [user, isAuthorizedStoreUser]
+  );
+
+  const handleCustomerGoogleSignIn = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    try {
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
+      await signInWithPopup(auth, googleProvider);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('popup-closed-by-user')) {
+        return { ok: false, error: 'Giriş pəncərəsi bağlandı. Yenidən cəhd edin.' };
+      }
+      return {
+        ok: false,
+        error: 'Google ilə giriş zamanı xəta baş verdi. Yenidən cəhd edin.',
+      };
+    }
+  }, []);
+
   const handleSignOut = async () => {
+    setPanelLoginUnlocked(false);
+    setActiveView('home');
+    if (serverAuthSession?.token) {
+      const tokenToRevoke = serverAuthSession.token;
+      setServerAuthSession(null);
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      }).catch(() => {});
+    }
     if (user) {
       try {
         window.localStorage.removeItem(`${ALLOWLIST_CACHE_PREFIX}${user.uid}`);
@@ -717,6 +2015,16 @@ function MainApp() {
       if (!user) return;
       const productId = makeSafeDocId('prod');
       const docPath = `products/${productId}`;
+      const storefrontTargetOwner = storefrontMetaRef.current.ownerId;
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : isAdmin && storefrontTargetOwner
+        ? storefrontTargetOwner
+        : user.uid;
+      const shouldSyncToPublic =
+        isStorefrontCatalogOwner ||
+        (isAdmin && (!storefrontTargetOwner || targetOwnerId === storefrontTargetOwner));
+
       const docData: Record<string, unknown> = {
         name: payload.name,
         barcode: payload.barcode,
@@ -726,7 +2034,7 @@ function MainApp() {
         unit: payload.unit,
         salePrice: payload.salePrice,
         icon: payload.icon,
-        ownerId: user.uid,
+        ownerId: targetOwnerId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -739,9 +2047,72 @@ function MainApp() {
       }
       if (payload.shelfLocation) docData.shelfLocation = payload.shelfLocation;
       if (payload.notes) docData.notes = payload.notes;
+      if (payload.subCategory) docData.subCategory = payload.subCategory;
+      if (payload.usageScope) docData.usageScope = payload.usageScope;
+      if (typeof payload.compareAtPrice === 'number') {
+        docData.compareAtPrice = payload.compareAtPrice;
+      }
+      if (typeof payload.wholesalePrice === 'number') {
+        docData.wholesalePrice = payload.wholesalePrice;
+      }
+      if (typeof payload.wholesaleMinQty === 'number') {
+        docData.wholesaleMinQty = payload.wholesaleMinQty;
+      }
+      if (typeof payload.bulkPrice === 'number') {
+        docData.bulkPrice = payload.bulkPrice;
+      }
+      if (payload.isBestSeller) docData.isBestSeller = true;
+      if (payload.isNewArrival) docData.isNewArrival = true;
+      if (payload.isBundle) docData.isBundle = true;
+      if (payload.dimensions) docData.dimensions = payload.dimensions;
+      if (payload.color) docData.color = payload.color;
+      if (payload.packSize) docData.packSize = payload.packSize;
+      if (payload.originCountry) docData.originCountry = payload.originCountry;
+      if (payload.imageUrl) docData.imageUrl = payload.imageUrl;
+      if (payload.imageDataUrl) docData.imageDataUrl = payload.imageDataUrl;
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'products', productId), docData);
+      if (shouldSyncToPublic) {
+        batch.set(
+          doc(db, 'public_products', productId),
+          buildPublicProductPayload(
+            {
+              id: productId,
+              name: payload.name,
+              barcode: payload.barcode,
+              category: payload.category,
+              brand: payload.brand,
+              unit: payload.unit,
+              salePrice: payload.salePrice,
+              quantity: payload.quantity,
+              icon: payload.icon,
+              subCategory: payload.subCategory,
+              usageScope: payload.usageScope,
+              compareAtPrice: payload.compareAtPrice,
+              wholesalePrice: payload.wholesalePrice,
+              wholesaleMinQty: payload.wholesaleMinQty,
+              bulkPrice: payload.bulkPrice,
+              isBestSeller: payload.isBestSeller,
+              isNewArrival: payload.isNewArrival,
+              isBundle: payload.isBundle,
+              dimensions: payload.dimensions,
+              color: payload.color,
+              packSize: payload.packSize,
+              originCountry: payload.originCountry,
+              notes: payload.notes,
+              imageUrl: payload.imageUrl,
+              imageDataUrl: payload.imageDataUrl,
+            },
+            true,
+            targetOwnerId,
+            STOREFRONT_OWNER_EMAIL
+          )
+        );
+      }
 
       const mode = await runOfflineSafeWrite(
-        () => setDoc(doc(db, 'products', productId), docData),
+        () => batch.commit(),
         OperationType.CREATE,
         docPath
       );
@@ -762,7 +2133,22 @@ function MainApp() {
           shelfLocation: payload.shelfLocation,
           notes: payload.notes,
           icon: payload.icon,
-          ownerId: user.uid,
+          subCategory: payload.subCategory,
+          usageScope: payload.usageScope,
+          compareAtPrice: payload.compareAtPrice,
+          wholesalePrice: payload.wholesalePrice,
+          wholesaleMinQty: payload.wholesaleMinQty,
+          bulkPrice: payload.bulkPrice,
+          isBestSeller: payload.isBestSeller,
+          isNewArrival: payload.isNewArrival,
+          isBundle: payload.isBundle,
+          dimensions: payload.dimensions,
+          color: payload.color,
+          packSize: payload.packSize,
+          originCountry: payload.originCountry,
+          imageUrl: payload.imageUrl,
+          imageDataUrl: payload.imageDataUrl,
+          ownerId: targetOwnerId,
           createdAt: null,
           updatedAt: null,
         };
@@ -774,17 +2160,35 @@ function MainApp() {
       showNotice(
         mode === 'offline'
           ? 'Məhsul oflayn əlavə edildi (internet gələndə sinxronlaşacaq)'
-          : 'Məhsul əlavə edildi və yadda saxlanıldı'
+          : 'Məhsul əlavə edildi və saytla sinxronlaşdırıldı'
       );
     },
-    [user, showNotice]
+    [user, isAdmin, isStorefrontCatalogOwner, showNotice]
   );
 
   const handleUpdateProduct = useCallback(
     async (productId: string, payload: ValidatedProductPayload) => {
       if (!user) return;
       const docPath = `products/${productId}`;
-      const updateData: Record<string, FieldValue | string | number> = {
+      const existingProduct =
+        productsRef.current.find((p) => p.id === productId) ||
+        storefrontSourceProductsRef.current?.find((p) => p.id === productId);
+      const existingPublic = publicProductsRef.current.find(
+        (p) => p.id === productId
+      );
+      const targetOwnerId =
+        existingProduct?.ownerId ||
+        existingPublic?.ownerId ||
+        storefrontMetaRef.current.ownerId ||
+        user.uid;
+      const canSyncPublic =
+        isStorefrontCatalogOwner ||
+        (isAdmin &&
+          (Boolean(existingPublic) ||
+            targetOwnerId === storefrontMetaRef.current.ownerId ||
+            targetOwnerId === user.uid));
+
+      const updateData: Record<string, FieldValue | string | number | boolean> = {
         name: payload.name,
         barcode: payload.barcode,
         barcodeFormat: payload.barcodeFormat,
@@ -799,33 +2203,121 @@ function MainApp() {
         minStock: typeof payload.minStock === 'number' ? payload.minStock : deleteField(),
         shelfLocation: payload.shelfLocation ? payload.shelfLocation : deleteField(),
         notes: payload.notes ? payload.notes : deleteField(),
+        subCategory: payload.subCategory ? payload.subCategory : deleteField(),
+        usageScope: payload.usageScope ? payload.usageScope : deleteField(),
+        compareAtPrice:
+          typeof payload.compareAtPrice === 'number'
+            ? payload.compareAtPrice
+            : deleteField(),
+        wholesalePrice:
+          typeof payload.wholesalePrice === 'number'
+            ? payload.wholesalePrice
+            : deleteField(),
+        wholesaleMinQty:
+          typeof payload.wholesaleMinQty === 'number'
+            ? payload.wholesaleMinQty
+            : deleteField(),
+        bulkPrice:
+          typeof payload.bulkPrice === 'number' ? payload.bulkPrice : deleteField(),
+        isBestSeller: payload.isBestSeller ? true : deleteField(),
+        isNewArrival: payload.isNewArrival ? true : deleteField(),
+        isBundle: payload.isBundle ? true : deleteField(),
+        dimensions: payload.dimensions ? payload.dimensions : deleteField(),
+        color: payload.color ? payload.color : deleteField(),
+        packSize: payload.packSize ? payload.packSize : deleteField(),
+        originCountry: payload.originCountry ? payload.originCountry : deleteField(),
+        imageUrl: payload.imageUrl ? payload.imageUrl : deleteField(),
+        imageDataUrl: payload.imageDataUrl ? payload.imageDataUrl : deleteField(),
         updatedAt: serverTimestamp(),
       };
 
+      const batch = writeBatch(db);
+      if (existingProduct || isStorefrontCatalogOwner) {
+        batch.update(doc(db, 'products', productId), updateData);
+      }
+      if (canSyncPublic) {
+        batch.set(
+          doc(db, 'public_products', productId),
+          buildPublicProductPayload(
+            {
+              id: productId,
+              name: payload.name,
+              barcode: payload.barcode,
+              category: payload.category,
+              brand: payload.brand,
+              unit: payload.unit,
+              salePrice: payload.salePrice,
+              quantity: payload.quantity,
+              icon: payload.icon,
+              subCategory: payload.subCategory,
+              usageScope: payload.usageScope,
+              compareAtPrice: payload.compareAtPrice,
+              wholesalePrice: payload.wholesalePrice,
+              wholesaleMinQty: payload.wholesaleMinQty,
+              bulkPrice: payload.bulkPrice,
+              isBestSeller: payload.isBestSeller,
+              isNewArrival: payload.isNewArrival,
+              isBundle: payload.isBundle,
+              dimensions: payload.dimensions,
+              color: payload.color,
+              packSize: payload.packSize,
+              originCountry: payload.originCountry,
+              notes: payload.notes,
+              imageUrl: payload.imageUrl,
+              imageDataUrl: payload.imageDataUrl,
+            },
+            existingPublic ? existingPublic.visible : true,
+            targetOwnerId,
+            STOREFRONT_OWNER_EMAIL
+          )
+        );
+      }
+
       const mode = await runOfflineSafeWrite(
-        () => updateDoc(doc(db, 'products', productId), updateData),
+        () => batch.commit(),
         OperationType.UPDATE,
         docPath
       );
       showNotice(
         mode === 'offline'
           ? 'Dəyişikliklər oflayn yadda saxlanıldı'
-          : 'Dəyişikliklər yadda saxlanıldı'
+          : 'Məhsul məlumatları, qiymət və şəkil yadda saxlanıldı'
       );
     },
-    [user, showNotice]
+    [user, isAdmin, isStorefrontCatalogOwner, showNotice]
   );
 
   const handleQuickAdjustQuantity = useCallback(
     async (product: Product, delta: number) => {
       const nextQty = Math.max(0, Math.round((product.quantity + delta) * 100) / 100);
       const docPath = `products/${product.id}`;
+      const existingPublic = publicProductsRef.current.find(
+        (p) => p.id === product.id
+      );
+      const targetOwnerId =
+        product.ownerId ||
+        existingPublic?.ownerId ||
+        storefrontMetaRef.current.ownerId ||
+        user?.uid ||
+        '';
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'products', product.id), {
+        quantity: nextQty,
+        updatedAt: serverTimestamp(),
+      });
+      if (user && (isStorefrontCatalogOwner || isAdmin) && targetOwnerId) {
+        batch.set(
+          doc(db, 'public_products', product.id),
+          buildPublicProductPayload(
+            { ...product, quantity: nextQty },
+            existingPublic ? existingPublic.visible : true,
+            targetOwnerId,
+            STOREFRONT_OWNER_EMAIL
+          )
+        );
+      }
       const mode = await runOfflineSafeWrite(
-        () =>
-          updateDoc(doc(db, 'products', product.id), {
-            quantity: nextQty,
-            updatedAt: serverTimestamp(),
-          }),
+        () => batch.commit(),
         OperationType.UPDATE,
         docPath
       );
@@ -835,8 +2327,314 @@ function MainApp() {
           : `${product.name}: stok yeniləndi (${nextQty} ${product.unit})`
       );
     },
-    [showNotice]
+    [user, isAdmin, isStorefrontCatalogOwner, showNotice]
   );
+
+  const handleBulkAdjustProductPrices = useCallback(
+    async (productIds: string[], percentChange: number) => {
+      if (!user || productIds.length === 0) return;
+      if (!Number.isFinite(percentChange) || Math.abs(percentChange) < 0.1) {
+        return;
+      }
+      const multiplier = 1 + percentChange / 100;
+      const sourcePool = [
+        ...productsRef.current,
+        ...(storefrontSourceProductsRef.current ?? []),
+      ];
+      const byId = new Map<string, Product>();
+      for (const p of sourcePool) {
+        if (!byId.has(p.id)) byId.set(p.id, p);
+      }
+
+      const targets = productIds
+        .map((id) => byId.get(id))
+        .filter((p): p is Product => Boolean(p));
+      if (targets.length === 0) return;
+
+      const CHUNK_SIZE = 8;
+      for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+        const slice = targets.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const prod of slice) {
+          const rawNextSale = Math.max(0.01, Math.round(prod.salePrice * multiplier * 100) / 100);
+          const nextSale =
+            typeof prod.purchasePrice === 'number' && rawNextSale < prod.purchasePrice
+              ? Math.round(prod.purchasePrice * 100) / 100
+              : rawNextSale;
+          const updateData: Record<string, FieldValue | number> = {
+            salePrice: nextSale,
+            updatedAt: serverTimestamp(),
+          };
+          let nextWholesale = prod.wholesalePrice;
+          if (typeof prod.wholesalePrice === 'number' && prod.wholesalePrice > 0) {
+            nextWholesale = Math.max(
+              0.01,
+              Math.round(prod.wholesalePrice * multiplier * 100) / 100
+            );
+            updateData.wholesalePrice = nextWholesale;
+          }
+          let nextBulk = prod.bulkPrice;
+          if (typeof prod.bulkPrice === 'number' && prod.bulkPrice > 0) {
+            nextBulk = Math.max(
+              0.01,
+              Math.round(prod.bulkPrice * multiplier * 100) / 100
+            );
+            updateData.bulkPrice = nextBulk;
+          }
+          let nextCompare = prod.compareAtPrice;
+          if (typeof prod.compareAtPrice === 'number' && prod.compareAtPrice > 0) {
+            nextCompare = Math.max(
+              nextSale,
+              Math.round(prod.compareAtPrice * multiplier * 100) / 100
+            );
+            updateData.compareAtPrice = nextCompare;
+          }
+
+          batch.update(doc(db, 'products', prod.id), updateData);
+
+          const existingPublic = publicProductsRef.current.find(
+            (pub) => pub.id === prod.id
+          );
+          const targetOwnerId =
+            prod.ownerId ||
+            existingPublic?.ownerId ||
+            storefrontMetaRef.current.ownerId ||
+            user.uid;
+          if ((isStorefrontCatalogOwner || isAdmin) && targetOwnerId) {
+            batch.set(
+              doc(db, 'public_products', prod.id),
+              buildPublicProductPayload(
+                {
+                  ...prod,
+                  salePrice: nextSale,
+                  wholesalePrice: nextWholesale,
+                  bulkPrice: nextBulk,
+                  compareAtPrice: nextCompare,
+                },
+                existingPublic ? existingPublic.visible : true,
+                targetOwnerId,
+                STOREFRONT_OWNER_EMAIL
+              )
+            );
+          }
+        }
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.UPDATE,
+          'products:bulk_price',
+          10000
+        );
+      }
+
+      const sign = percentChange > 0 ? `+${percentChange}%` : `${percentChange}%`;
+      showNotice(`${targets.length} məhsulun qiyməti (${sign}) yeniləndi`);
+    },
+    [user, isAdmin, isStorefrontCatalogOwner, showNotice]
+  );
+
+  const handleInlineUpdateProduct = useCallback(
+    async (
+      product: Product,
+      updates: { salePrice?: number; quantity?: number }
+    ) => {
+      if (!user) return;
+      const nextSalePrice =
+        typeof updates.salePrice === 'number'
+          ? Math.min(FIELD_LIMITS.NUMERIC_MAX, Math.max(0.01, Math.round(updates.salePrice * 100) / 100))
+          : product.salePrice;
+      const nextQuantity =
+        typeof updates.quantity === 'number'
+          ? Math.min(FIELD_LIMITS.NUMERIC_MAX, Math.max(0, Math.round(updates.quantity * 100) / 100))
+          : product.quantity;
+
+      if (
+        typeof product.purchasePrice === 'number' &&
+        nextSalePrice < product.purchasePrice
+      ) {
+        showNotice(
+          `Satış qiyməti alış qiymətindən (${product.purchasePrice.toFixed(2)} ₼) az ola bilməz`
+        );
+        return;
+      }
+
+      const existingPublic = publicProductsRef.current.find(
+        (p) => p.id === product.id
+      );
+      const targetOwnerId =
+        product.ownerId ||
+        existingPublic?.ownerId ||
+        storefrontMetaRef.current.ownerId ||
+        user.uid;
+      const canSyncPublic =
+        isStorefrontCatalogOwner ||
+        (isAdmin &&
+          (Boolean(existingPublic) ||
+            targetOwnerId === storefrontMetaRef.current.ownerId ||
+            targetOwnerId === user.uid));
+
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'products', product.id), {
+        salePrice: nextSalePrice,
+        quantity: nextQuantity,
+        updatedAt: serverTimestamp(),
+      });
+      if (canSyncPublic && targetOwnerId) {
+        batch.set(
+          doc(db, 'public_products', product.id),
+          buildPublicProductPayload(
+            { ...product, salePrice: nextSalePrice, quantity: nextQuantity },
+            existingPublic ? existingPublic.visible : true,
+            targetOwnerId,
+            STOREFRONT_OWNER_EMAIL
+          )
+        );
+      }
+
+      await runOfflineSafeWrite(
+        () => batch.commit(),
+        OperationType.UPDATE,
+        `products/${product.id}`
+      );
+      showNotice(`${product.name} yeniləndi`);
+    },
+    [user, isAdmin, isStorefrontCatalogOwner, showNotice]
+  );
+
+  const handleBulkUpdateVisibility = useCallback(
+    async (productIds: string[], visible: boolean) => {
+      if (!user || productIds.length === 0) return;
+      const sourcePool = [
+        ...productsRef.current,
+        ...(storefrontSourceProductsRef.current ?? []),
+      ];
+      const byId = new Map<string, Product>();
+      for (const p of sourcePool) {
+        if (!byId.has(p.id)) byId.set(p.id, p);
+      }
+      const targets = productIds
+        .map((id) => byId.get(id))
+        .filter((p): p is Product => Boolean(p));
+      if (targets.length === 0) return;
+
+      const CHUNK_SIZE = 8;
+      for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+        const slice = targets.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const prod of slice) {
+          const existingPublic = publicProductsRef.current.find(
+            (pub) => pub.id === prod.id
+          );
+          const targetOwnerId = isStorefrontCatalogOwner
+            ? user.uid
+            : prod.ownerId ||
+              existingPublic?.ownerId ||
+              storefrontMetaRef.current.ownerId ||
+              user.uid;
+          batch.set(
+            doc(db, 'public_products', prod.id),
+            buildPublicProductPayload(
+              prod,
+              visible,
+              targetOwnerId,
+              STOREFRONT_OWNER_EMAIL
+            )
+          );
+        }
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.WRITE,
+          'public_products:bulk_visibility',
+          10000
+        );
+      }
+
+      showNotice(
+        visible
+          ? `${targets.length} məhsul saytda aktiv edildi`
+          : `${targets.length} məhsul saytda gizlədildi`
+      );
+    },
+    [user, isStorefrontCatalogOwner, showNotice]
+  );
+
+  const handleBulkAdjustStock = useCallback(
+    async (productIds: string[], delta: number) => {
+      if (!user || productIds.length === 0 || !Number.isFinite(delta) || delta === 0) {
+        return;
+      }
+      const sourcePool = [
+        ...productsRef.current,
+        ...(storefrontSourceProductsRef.current ?? []),
+      ];
+      const byId = new Map<string, Product>();
+      for (const p of sourcePool) {
+        if (!byId.has(p.id)) byId.set(p.id, p);
+      }
+      const targets = productIds
+        .map((id) => byId.get(id))
+        .filter((p): p is Product => Boolean(p));
+      if (targets.length === 0) return;
+
+      const CHUNK_SIZE = 8;
+      for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+        const slice = targets.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const prod of slice) {
+          const nextQty = Math.min(
+            FIELD_LIMITS.NUMERIC_MAX,
+            Math.max(0, Math.round((prod.quantity + delta) * 100) / 100)
+          );
+          batch.update(doc(db, 'products', prod.id), {
+            quantity: nextQty,
+            updatedAt: serverTimestamp(),
+          });
+          const existingPublic = publicProductsRef.current.find(
+            (pub) => pub.id === prod.id
+          );
+          const targetOwnerId =
+            prod.ownerId ||
+            existingPublic?.ownerId ||
+            storefrontMetaRef.current.ownerId ||
+            user.uid;
+          if ((isStorefrontCatalogOwner || isAdmin) && targetOwnerId) {
+            batch.set(
+              doc(db, 'public_products', prod.id),
+              buildPublicProductPayload(
+                { ...prod, quantity: nextQty },
+                existingPublic ? existingPublic.visible : true,
+                targetOwnerId,
+                STOREFRONT_OWNER_EMAIL
+              )
+            );
+          }
+        }
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.UPDATE,
+          'products:bulk_stock',
+          10000
+        );
+      }
+
+      showNotice(
+        `${targets.length} məhsulun anbar stoku +${delta} yeniləndi`
+      );
+    },
+    [user, isAdmin, isStorefrontCatalogOwner, showNotice]
+  );
+
+  const handleCloneProduct = useCallback((product: Product) => {
+    setEditingProduct({
+      ...product,
+      id: '',
+      name: `${product.name.slice(0, 120)} (Kopya)`,
+      barcode: generateInternalBarcode(),
+      barcodeFormat: 'INTERNAL_EAN13',
+    });
+    setDrawerMode('create');
+    setInitialBarcode(null);
+    setDrawerOpen(true);
+  }, []);
 
   const handleConfirmCheckout = useCallback(
     async (
@@ -1115,6 +2913,36 @@ function MainApp() {
             ? Math.round((options.cashReceived - totalAmount) * 100) / 100
             : undefined;
 
+        if (isStorefrontCatalogOwner) {
+          for (const entry of baseItems) {
+            const currentPub = publicProductsRef.current.find(
+              (p) => p.id === entry.productId
+            );
+            const localProd = productsRef.current.find(
+              (p) => p.id === entry.productId
+            );
+            batch.set(
+              doc(db, 'public_products', entry.productId),
+              buildPublicProductPayload(
+                localProd
+                  ? { ...localProd, quantity: entry.nextQty }
+                  : {
+                      id: entry.productId,
+                      name: entry.productName,
+                      barcode: entry.barcode,
+                      category: entry.category,
+                      unit: entry.unit,
+                      salePrice: entry.unitPrice,
+                      quantity: entry.nextQty,
+                    },
+                currentPub ? currentPub.visible : true,
+                user.uid,
+                STOREFRONT_OWNER_EMAIL
+              )
+            );
+          }
+        }
+
         const commitMode = await runOfflineSafeWrite(
           () => batch.commit(),
           OperationType.WRITE,
@@ -1390,6 +3218,38 @@ function MainApp() {
             ? Math.round((options.cashReceived - totalAmount) * 100) / 100
             : undefined;
 
+        // Mirror updated stock quantities to sanitized public catalog (storefront owner only)
+        if (isStorefrontCatalogOwner) {
+          try {
+            const syncBatch = writeBatch(db);
+            for (const item of result.lineItems) {
+              const localProd = productsRef.current.find((p) => p.id === item.productId);
+              if (!localProd) continue;
+              const currentPub = publicProductsRef.current.find(
+                (p) => p.id === item.productId
+              );
+              const nextQty = Math.max(
+                0,
+                Math.round((localProd.quantity - item.quantity) * 100) / 100
+              );
+              syncBatch.set(
+                doc(db, 'public_products', localProd.id),
+                buildPublicProductPayload(
+                  { ...localProd, quantity: nextQty },
+                  currentPub ? currentPub.visible : true,
+                  user.uid,
+                  STOREFRONT_OWNER_EMAIL
+                )
+              );
+            }
+            void syncBatch.commit().catch((err) => {
+              console.error('Public catalog post-checkout sync error:', err);
+            });
+          } catch {
+            // Ignore non-critical storefront sync error
+          }
+        }
+
         showNotice(
           `Satış tamamlandı (${receiptNumber}) · ${result.lineItems.length} çeşid · ${totalAmount.toFixed(2)} AZN`
         );
@@ -1657,6 +3517,27 @@ function MainApp() {
 
           return { stockRestored };
         });
+
+        if (result.stockRestored && isStorefrontCatalogOwner) {
+          const localProd = productsRef.current.find((p) => p.id === sale.productId);
+          if (localProd) {
+            const currentPub = publicProductsRef.current.find(
+              (p) => p.id === localProd.id
+            );
+            const nextProdQty = Math.round((localProd.quantity + cleanQty) * 100) / 100;
+            void setDoc(
+              doc(db, 'public_products', localProd.id),
+              buildPublicProductPayload(
+                { ...localProd, quantity: nextProdQty },
+                currentPub ? currentPub.visible : true,
+                user.uid,
+                STOREFRONT_OWNER_EMAIL
+              )
+            ).catch((err) => {
+              console.error('Public catalog post-return sync error:', err);
+            });
+          }
+        }
 
         showNotice(
           result.stockRestored
@@ -1935,18 +3816,27 @@ function MainApp() {
   const handleAddCategory = useCallback(
     async (name: string) => {
       if (!user) return;
-      const alreadyExists = categories.some(
-        (c) => c.name.toLowerCase() === name.toLowerCase()
+      const cleanName = name.trim().slice(0, FIELD_LIMITS.CATEGORY_MAX);
+      if (!cleanName) return;
+      const allCats = [...categories, ...storefrontSourceCategories];
+      const alreadyExists = allCats.some(
+        (c) => c.name.toLowerCase() === cleanName.toLowerCase()
       );
       if (alreadyExists) return;
+
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : isAdmin && storefrontMetaRef.current.ownerId
+        ? storefrontMetaRef.current.ownerId
+        : user.uid;
 
       const catId = makeSafeDocId('cat');
       const docPath = `categories/${catId}`;
       const mode = await runOfflineSafeWrite(
         () =>
           setDoc(doc(db, 'categories', catId), {
-            name,
-            ownerId: user.uid,
+            name: cleanName,
+            ownerId: targetOwnerId,
             createdAt: serverTimestamp(),
           }),
         OperationType.CREATE,
@@ -1954,11 +3844,11 @@ function MainApp() {
       );
       showNotice(
         mode === 'offline'
-          ? `"${name}" kateqoriyası oflayn əlavə edildi`
-          : `"${name}" kateqoriyası əlavə edildi`
+          ? `"${cleanName}" kateqoriyası oflayn əlavə edildi`
+          : `"${cleanName}" kateqoriyası əlavə edildi`
       );
     },
-    [user, categories, showNotice]
+    [user, isAdmin, isStorefrontCatalogOwner, categories, storefrontSourceCategories, showNotice]
   );
 
   const handleAddAuthorizedUser = useCallback(
@@ -2393,6 +4283,26 @@ function MainApp() {
         if (mode === 'offline') finalMode = 'offline';
       }
 
+      if (payload.applyToInventory && isStorefrontCatalogOwner) {
+        const updatedProducts = preparedItems
+          .filter((entry) => entry.shouldUpdateProduct && entry.liveProduct)
+          .map((entry) => ({
+            ...entry.liveProduct!,
+            quantity: entry.countedQty,
+          }));
+        if (updatedProducts.length > 0) {
+          void syncProductsToPublicCatalog(
+            updatedProducts,
+            publicProductsRef.current,
+            user.uid,
+            false,
+            STOREFRONT_OWNER_EMAIL
+          ).catch((err) => {
+            console.error('Public catalog stocktake sync error:', err);
+          });
+        }
+      }
+
       showNotice(
         finalMode === 'offline'
           ? 'Sayım oflayn yadda saxlanıldı (internet gələndə sinxronlaşacaq)'
@@ -2401,8 +4311,777 @@ function MainApp() {
           : `Sayım aktı yadda saxlanıldı (${preparedItems.length} çeşid)`
       );
     },
+    [user, isStorefrontCatalogOwner, showNotice, syncProductsToPublicCatalog]
+  );
+
+  const handleSyncAllToStorefront = useCallback(async () => {
+    if (!user) return;
+    if (isStorefrontCatalogOwner) {
+      await upsertStorefrontMetaOwnership(user.uid, STOREFRONT_OWNER_EMAIL);
+      const stalePublic = publicProductsRef.current.filter(
+        (pub) => !productsRef.current.some((src) => src.id === pub.id)
+      );
+      const CHUNK_SIZE = 50;
+      for (let i = 0; i < stalePublic.length; i += CHUNK_SIZE) {
+        const slice = stalePublic.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const item of slice) {
+          batch.delete(doc(db, 'public_products', item.id));
+        }
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.DELETE,
+          'public_products:cleanup',
+          10000
+        );
+      }
+      const updatedCount = await syncProductsToPublicCatalog(
+        productsRef.current,
+        publicProductsRef.current.filter((pub) =>
+          productsRef.current.some((src) => src.id === pub.id)
+        ),
+        user.uid,
+        false,
+        STOREFRONT_OWNER_EMAIL
+      );
+      showNotice(
+        `Sayt kataloqu tam sinxronlaşdırıldı (${updatedCount} yenilənən, ${stalePublic.length} silinən)`
+      );
+      return;
+    }
+    if (isAdmin) {
+      const result = await syncTargetAdminCatalogAsSuperAdmin(false);
+      let extraUpdated = 0;
+      const ownExtra = productsRef.current.filter(
+        (prod) => !storefrontSourceProductsRef.current?.some((s) => s.id === prod.id)
+      );
+      if (ownExtra.length > 0) {
+        if (!result.found) {
+          await upsertStorefrontMetaOwnership(user.uid, user.email || OWNER_EMAIL);
+        }
+        extraUpdated = await syncProductsToPublicCatalog(
+          ownExtra,
+          publicProductsRef.current.filter((p) => p.ownerId === user.uid),
+          user.uid,
+          false,
+          user.email || OWNER_EMAIL
+        );
+      }
+      if (!result.found && extraUpdated === 0) {
+        showNotice(`${STOREFRONT_OWNER_EMAIL} bazasında hələ məhsul tapılmadı`);
+        return;
+      }
+      showNotice(
+        `Sayt kataloqu sinxronlaşdırıldı (${result.updatedCount + extraUpdated} məhsul)`
+      );
+    }
+  }, [
+    user,
+    isAdmin,
+    isStorefrontCatalogOwner,
+    showNotice,
+    upsertStorefrontMetaOwnership,
+    syncProductsToPublicCatalog,
+    syncTargetAdminCatalogAsSuperAdmin,
+  ]);
+
+  const handleSaveStorefrontMeta = useCallback(
+    async (next: Omit<StorefrontMeta, 'ownerId' | 'updatedAt'>) => {
+      if (!user) return;
+      const effectiveOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : storefrontMetaRef.current.ownerId || user.uid;
+      const payload = buildStorefrontMetaPayload(
+        {
+          ...next,
+          ownerId: effectiveOwnerId,
+          ownerEmail: STOREFRONT_OWNER_EMAIL.toLowerCase(),
+        },
+        effectiveOwnerId,
+        STOREFRONT_OWNER_EMAIL
+      );
+      const mode = await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), payload),
+        OperationType.WRITE,
+        'storefront_meta/main'
+      );
+      showNotice(
+        mode === 'offline'
+          ? 'Sayt ayarları oflayn yadda saxlanıldı'
+          : 'Mağaza və çatdırılma ayarları yeniləndi'
+      );
+    },
+    [user, isStorefrontCatalogOwner, buildStorefrontMetaPayload, showNotice]
+  );
+
+  const handleTogglePublicProductVisibility = useCallback(
+    async (product: Product, nextVisible: boolean) => {
+      if (!user) return;
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : product.ownerId || storefrontMetaRef.current.ownerId || user.uid;
+      const mode = await runOfflineSafeWrite(
+        () =>
+          setDoc(
+            doc(db, 'public_products', product.id),
+            buildPublicProductPayload(
+              product,
+              nextVisible,
+              targetOwnerId,
+              STOREFRONT_OWNER_EMAIL
+            )
+          ),
+        OperationType.WRITE,
+        `public_products/${product.id}`
+      );
+      showNotice(
+        mode === 'offline'
+          ? 'Sayt görünürlüyü oflayn yeniləndi'
+          : nextVisible
+          ? `"${product.name}" saytda aktiv edildi`
+          : `"${product.name}" saytdan gizlədildi`
+      );
+    },
+    [user, isStorefrontCatalogOwner, showNotice]
+  );
+
+  const handleUpdatePublicOrderStatus = useCallback(
+    async (orderId: string, status: PublicOrderStatus) => {
+      if (!user) return;
+      const STOCK_ACTIVE_STATUSES: PublicOrderStatus[] = [
+        'confirmed',
+        'preparing',
+        'shipping',
+        'completed',
+      ];
+      const orderRef = doc(db, 'public_orders', orderId);
+
+      try {
+        const txResult = await runTransaction(db, async (transaction) => {
+          const orderSnap = await transaction.get(orderRef);
+          if (!orderSnap.exists()) {
+            throw new Error('Sifariş tapılmadı.');
+          }
+          const orderData = orderSnap.data() as Record<string, unknown>;
+          const prevDeducted = Boolean(orderData.stockDeducted);
+          const shouldDeduct =
+            !prevDeducted && STOCK_ACTIVE_STATUSES.includes(status);
+          const shouldRestore = prevDeducted && status === 'cancelled';
+
+          const rawItems = Array.isArray(orderData.items)
+            ? (orderData.items as Array<Record<string, unknown>>)
+            : [];
+          const promoCode =
+            typeof orderData.promoCode === 'string' && orderData.promoCode.trim()
+              ? orderData.promoCode.trim().toUpperCase()
+              : '';
+
+          // Read all referenced products & promo before any writes
+          const itemReads =
+            shouldDeduct || shouldRestore
+              ? await Promise.all(
+                  rawItems
+                    .filter((it) => typeof it.productId === 'string' && it.productId)
+                    .map(async (it) => {
+                      const productId = String(it.productId);
+                      const qty =
+                        typeof it.quantity === 'number' && it.quantity > 0
+                          ? it.quantity
+                          : 0;
+                      const prodRef = doc(db, 'products', productId);
+                      const pubRef = doc(db, 'public_products', productId);
+                      const [prodSnap, pubSnap] = await Promise.all([
+                        transaction.get(prodRef),
+                        transaction.get(pubRef),
+                      ]);
+                      return { productId, qty, prodRef, pubRef, prodSnap, pubSnap };
+                    })
+                )
+              : [];
+
+          const promoRef =
+            shouldDeduct && promoCode && PROMO_CODE_PATTERN.test(promoCode)
+              ? doc(db, 'promo_codes', promoCode)
+              : null;
+          const promoSnap = promoRef ? await transaction.get(promoRef) : null;
+
+          const nextDeducted = shouldDeduct
+            ? true
+            : shouldRestore
+            ? false
+            : prevDeducted;
+
+          transaction.update(orderRef, {
+            status,
+            stockDeducted: nextDeducted,
+            updatedAt: serverTimestamp(),
+          });
+
+          let touchedCount = 0;
+          if (shouldDeduct || shouldRestore) {
+            for (const entry of itemReads) {
+              if (!entry.prodSnap.exists() || entry.qty <= 0) continue;
+              const pData = entry.prodSnap.data() as Record<string, unknown>;
+              const currentQty =
+                typeof pData.quantity === 'number' ? pData.quantity : 0;
+              const delta = shouldDeduct ? -entry.qty : entry.qty;
+              const nextQty = Math.max(
+                0,
+                Math.round((currentQty + delta) * 100) / 100
+              );
+
+              transaction.update(entry.prodRef, {
+                quantity: nextQty,
+                updatedAt: serverTimestamp(),
+              });
+
+              if (entry.pubSnap.exists()) {
+                const pubData = entry.pubSnap.data() as Record<string, unknown>;
+                const mapped = mapFirestoreProductDoc(entry.productId, pData);
+                const visible =
+                  typeof pubData.visible === 'boolean' ? pubData.visible : true;
+                transaction.set(
+                  entry.pubRef,
+                  buildPublicProductPayload(
+                    { ...mapped, quantity: nextQty },
+                    visible,
+                    mapped.ownerId || String(orderData.storeOwnerId || user.uid),
+                    STOREFRONT_OWNER_EMAIL
+                  )
+                );
+              }
+              touchedCount += 1;
+            }
+          }
+
+          if (shouldDeduct && promoRef && promoSnap && promoSnap.exists()) {
+            const curUsed =
+              typeof promoSnap.data()?.usedCount === 'number'
+                ? promoSnap.data().usedCount
+                : 0;
+            transaction.update(promoRef, {
+              usedCount: curUsed + 1,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          return { shouldDeduct, shouldRestore, touchedCount };
+        });
+
+        if (txResult.shouldDeduct && txResult.touchedCount > 0) {
+          showNotice(
+            `Sifariş statusu yeniləndi · ${txResult.touchedCount} məhsulun anbar qalığı çıxıldı`
+          );
+        } else if (txResult.shouldRestore && txResult.touchedCount > 0) {
+          showNotice(
+            `Sifariş ləğv edildi · ${txResult.touchedCount} məhsul anbara geri qaytarıldı`
+          );
+        } else {
+          showNotice('Sifariş statusu yeniləndi');
+        }
+      } catch (error) {
+        if (isNetworkOrOfflineError(error)) {
+          await runOfflineSafeWrite(
+            () =>
+              updateDoc(orderRef, {
+                status,
+                updatedAt: serverTimestamp(),
+              }),
+            OperationType.UPDATE,
+            `public_orders/${orderId}`
+          );
+          showNotice('Sifariş statusu oflayn yeniləndi');
+          return;
+        }
+        handleFirestoreError(error, OperationType.UPDATE, `public_orders/${orderId}`);
+      }
+    },
     [user, showNotice]
   );
+
+  const handleRenameCategory = useCallback(
+    async (categoryItem: CategoryItem | null, oldName: string, newName: string) => {
+      if (!user) return;
+      const cleanOld = oldName.trim();
+      const cleanNew = newName.trim().slice(0, FIELD_LIMITS.CATEGORY_MAX);
+      if (!cleanOld || !cleanNew || cleanOld === cleanNew) return;
+
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : categoryItem?.ownerId || storefrontMetaRef.current.ownerId || user.uid;
+
+      if (categoryItem) {
+        await runOfflineSafeWrite(
+          () =>
+            updateDoc(doc(db, 'categories', categoryItem.id), {
+              name: cleanNew,
+              updatedAt: serverTimestamp(),
+            }),
+          OperationType.UPDATE,
+          `categories/${categoryItem.id}`
+        );
+      } else {
+        const catId = makeSafeDocId('cat');
+        await runOfflineSafeWrite(
+          () =>
+            setDoc(doc(db, 'categories', catId), {
+              name: cleanNew,
+              ownerId: targetOwnerId,
+              createdAt: serverTimestamp(),
+            }),
+          OperationType.CREATE,
+          `categories/${catId}`
+        );
+      }
+
+      // Rename category across products & public_products
+      const allProds = [
+        ...productsRef.current,
+        ...(storefrontSourceProductsRef.current ?? []),
+      ];
+      const uniqueById = new Map<string, Product>();
+      for (const p of allProds) {
+        if (!uniqueById.has(p.id) && p.category === cleanOld) {
+          uniqueById.set(p.id, p);
+        }
+      }
+      const matchingProds = Array.from(uniqueById.values());
+      const CHUNK_SIZE = 8;
+      for (let i = 0; i < matchingProds.length; i += CHUNK_SIZE) {
+        const slice = matchingProds.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const prod of slice) {
+          batch.update(doc(db, 'products', prod.id), {
+            category: cleanNew,
+            updatedAt: serverTimestamp(),
+          });
+          const pub = publicProductsRef.current.find((p) => p.id === prod.id);
+          if (pub || isStorefrontCatalogOwner || isAdmin) {
+            batch.set(
+              doc(db, 'public_products', prod.id),
+              buildPublicProductPayload(
+                { ...prod, category: cleanNew },
+                pub ? pub.visible : true,
+                prod.ownerId || targetOwnerId,
+                STOREFRONT_OWNER_EMAIL
+              )
+            );
+          }
+        }
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.UPDATE,
+          'products:rename_category',
+          10000
+        );
+      }
+
+      const curOrder = storefrontMetaRef.current.storefrontCategories ?? [];
+      if (curOrder.some((c) => c.name === cleanOld)) {
+        const nextOrder = curOrder.map((c) =>
+          c.name === cleanOld ? { ...c, name: cleanNew } : c
+        );
+        const metaPayload = buildStorefrontMetaPayload(
+          { storefrontCategories: nextOrder },
+          targetOwnerId,
+          STOREFRONT_OWNER_EMAIL
+        );
+        await runOfflineSafeWrite(
+          () => setDoc(doc(db, 'storefront_meta', 'main'), metaPayload),
+          OperationType.WRITE,
+          'storefront_meta/main'
+        );
+      }
+
+      showNotice(`"${cleanOld}" kateqoriyası "${cleanNew}" adına dəyişdirildi`);
+    },
+    [user, isAdmin, isStorefrontCatalogOwner, buildStorefrontMetaPayload, showNotice]
+  );
+
+  const handleUpdateCategorySubCategories = useCallback(
+    async (
+      categoryItem: CategoryItem | null,
+      categoryName: string,
+      subCategories: string[]
+    ) => {
+      if (!user) return;
+      const cleanCat = categoryName.trim().slice(0, FIELD_LIMITS.CATEGORY_MAX);
+      if (!cleanCat) return;
+      const cleanSubs = Array.from(
+        new Set(
+          subCategories
+            .map((s) => s.trim().slice(0, FIELD_LIMITS.SUBCATEGORY_MAX))
+            .filter(Boolean)
+        )
+      ).slice(0, 30);
+
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : categoryItem?.ownerId || storefrontMetaRef.current.ownerId || user.uid;
+
+      if (categoryItem) {
+        await runOfflineSafeWrite(
+          () =>
+            updateDoc(doc(db, 'categories', categoryItem.id), {
+              subCategories: cleanSubs,
+              updatedAt: serverTimestamp(),
+            }),
+          OperationType.UPDATE,
+          `categories/${categoryItem.id}`
+        );
+      } else {
+        const catId = makeSafeDocId('cat');
+        await runOfflineSafeWrite(
+          () =>
+            setDoc(doc(db, 'categories', catId), {
+              name: cleanCat,
+              subCategories: cleanSubs,
+              ownerId: targetOwnerId,
+              createdAt: serverTimestamp(),
+            }),
+          OperationType.CREATE,
+          `categories/${catId}`
+        );
+      }
+
+      const curList = [...(storefrontMetaRef.current.storefrontCategories ?? [])];
+      const existingIdx = curList.findIndex(
+        (c) => c.name.toLowerCase() === cleanCat.toLowerCase()
+      );
+      if (existingIdx >= 0) {
+        curList[existingIdx] = { name: curList[existingIdx].name, subCategories: cleanSubs };
+      } else {
+        curList.push({ name: cleanCat, subCategories: cleanSubs });
+      }
+      const metaPayload = buildStorefrontMetaPayload(
+        { storefrontCategories: curList },
+        targetOwnerId,
+        STOREFRONT_OWNER_EMAIL
+      );
+      await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), metaPayload),
+        OperationType.WRITE,
+        'storefront_meta/main'
+      );
+      showNotice(`"${cleanCat}" alt-kateqoriyaları yeniləndi`);
+    },
+    [user, isStorefrontCatalogOwner, buildStorefrontMetaPayload, showNotice]
+  );
+
+  const handleSaveStorefrontCategoriesOrder = useCallback(
+    async (ordered: StorefrontCategoryConfig[]) => {
+      if (!user) return;
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : storefrontMetaRef.current.ownerId || user.uid;
+      const payload = buildStorefrontMetaPayload(
+        { storefrontCategories: ordered },
+        targetOwnerId,
+        STOREFRONT_OWNER_EMAIL
+      );
+      await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), payload),
+        OperationType.WRITE,
+        'storefront_meta/main'
+      );
+
+      // Update sortOrder on matching category docs
+      const mergedCats = [...categories, ...storefrontSourceCategories];
+      const byName = new Map(mergedCats.map((c) => [c.name.toLowerCase(), c]));
+      const batch = writeBatch(db);
+      let hasUpdates = false;
+      ordered.forEach((entry, idx) => {
+        const docItem = byName.get(entry.name.toLowerCase());
+        if (docItem) {
+          batch.update(doc(db, 'categories', docItem.id), {
+            sortOrder: idx,
+            updatedAt: serverTimestamp(),
+          });
+          hasUpdates = true;
+        }
+      });
+      if (hasUpdates) {
+        await runOfflineSafeWrite(
+          () => batch.commit(),
+          OperationType.UPDATE,
+          'categories:reorder'
+        );
+      }
+      showNotice('Kateqoriya sıralaması yadda saxlanıldı');
+    },
+    [
+      user,
+      isStorefrontCatalogOwner,
+      categories,
+      storefrontSourceCategories,
+      buildStorefrontMetaPayload,
+      showNotice,
+    ]
+  );
+
+  const handleSaveManagedBrands = useCallback(
+    async (brands: string[]) => {
+      if (!user) return;
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : storefrontMetaRef.current.ownerId || user.uid;
+      const payload = buildStorefrontMetaPayload(
+        { brands },
+        targetOwnerId,
+        STOREFRONT_OWNER_EMAIL
+      );
+      await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), payload),
+        OperationType.WRITE,
+        'storefront_meta/main'
+      );
+      showNotice('Brend siyahısı yadda saxlanıldı');
+    },
+    [user, isStorefrontCatalogOwner, buildStorefrontMetaPayload, showNotice]
+  );
+
+  const handleSavePromoCode = useCallback(
+    async (input: {
+      code: string;
+      label: string;
+      percent: number;
+      minSubtotal: number;
+      expiresAt?: string;
+      usageLimit?: number;
+      active: boolean;
+    }) => {
+      if (!user) return;
+      const codeId = normalizePromoCodeInput(input.code);
+      if (codeId.length < 2 || !PROMO_CODE_PATTERN.test(codeId)) {
+        throw new Error('Promo-kod ən azı 2 simvoldan (A-Z, 0-9, _ və -) ibarət olmalıdır.');
+      }
+      const cleanLabel = input.label.trim().slice(0, 120) || codeId;
+      const percent = Math.min(90, Math.max(1, Math.round(input.percent)));
+      const minSubtotal = Math.max(0, Math.round(input.minSubtotal * 100) / 100);
+      const promoRef = doc(db, 'promo_codes', codeId);
+      const existingSnap = await getDoc(promoRef);
+
+      if (existingSnap.exists()) {
+        const updateData: Record<string, FieldValue | string | number | boolean> = {
+          label: cleanLabel,
+          percent,
+          minSubtotal,
+          active: Boolean(input.active),
+          expiresAt: input.expiresAt?.trim()
+            ? input.expiresAt.trim().slice(0, 10)
+            : deleteField(),
+          usageLimit:
+            typeof input.usageLimit === 'number' && input.usageLimit > 0
+              ? Math.round(input.usageLimit)
+              : deleteField(),
+          updatedAt: serverTimestamp(),
+        };
+        await runOfflineSafeWrite(
+          () => updateDoc(promoRef, updateData),
+          OperationType.UPDATE,
+          `promo_codes/${codeId}`
+        );
+        showNotice(`"${codeId}" promo-kodu yeniləndi`);
+      } else {
+        const createData: Record<string, unknown> = {
+          code: codeId,
+          label: cleanLabel,
+          percent,
+          minSubtotal,
+          usedCount: 0,
+          active: Boolean(input.active),
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (input.expiresAt?.trim()) {
+          createData.expiresAt = input.expiresAt.trim().slice(0, 10);
+        }
+        if (typeof input.usageLimit === 'number' && input.usageLimit > 0) {
+          createData.usageLimit = Math.round(input.usageLimit);
+        }
+        await runOfflineSafeWrite(
+          () => setDoc(promoRef, createData),
+          OperationType.CREATE,
+          `promo_codes/${codeId}`
+        );
+        showNotice(`"${codeId}" promo-kodu yaradıldı`);
+      }
+    },
+    [user, showNotice]
+  );
+
+  const handleTogglePromoCodeActive = useCallback(
+    async (promo: PromoCodeRecord) => {
+      if (!user) return;
+      const nextActive = !promo.active;
+      await runOfflineSafeWrite(
+        () =>
+          updateDoc(doc(db, 'promo_codes', promo.id), {
+            active: nextActive,
+            updatedAt: serverTimestamp(),
+          }),
+        OperationType.UPDATE,
+        `promo_codes/${promo.id}`
+      );
+      showNotice(
+        nextActive
+          ? `"${promo.code}" promo-kodu aktiv edildi`
+          : `"${promo.code}" promo-kodu dayandırıldı`
+      );
+    },
+    [user, showNotice]
+  );
+
+  const handleDeletePromoCode = useCallback(
+    async (codeId: string) => {
+      if (!user) return;
+      await runOfflineSafeWrite(
+        () => deleteDoc(doc(db, 'promo_codes', codeId)),
+        OperationType.DELETE,
+        `promo_codes/${codeId}`
+      );
+      showNotice(`"${codeId}" promo-kodu silindi`);
+    },
+    [user, showNotice]
+  );
+
+  const handleSavePromoBanner = useCallback(
+    async (banner: {
+      promoBannerEnabled: boolean;
+      promoBannerBadge: string;
+      promoBannerText: string;
+      promoBannerLink: string;
+    }) => {
+      if (!user) return;
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : storefrontMetaRef.current.ownerId || user.uid;
+      const payload = buildStorefrontMetaPayload(
+        banner,
+        targetOwnerId,
+        STOREFRONT_OWNER_EMAIL
+      );
+      await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), payload),
+        OperationType.WRITE,
+        'storefront_meta/main'
+      );
+      showNotice('Sayt elan banneri yeniləndi');
+    },
+    [user, isStorefrontCatalogOwner, buildStorefrontMetaPayload, showNotice]
+  );
+
+  const handleSeedStarterStorefront = useCallback(async () => {
+    if (!user) return;
+    if (!isStorefrontCatalogOwner) {
+      showNotice(
+        `Sayta məhsul əlavə etmək üçün ${STOREFRONT_OWNER_EMAIL} hesabı aktiv olmalıdır`
+      );
+      return;
+    }
+    const existingBarcodes = new Set(
+      productsRef.current.map((p) => p.barcode.trim().toLowerCase())
+    );
+    const missingSeeds = STARTER_B2B_CATALOG_SEEDS.filter(
+      (seed) => !existingBarcodes.has(seed.barcode.trim().toLowerCase())
+    );
+    if (missingSeeds.length === 0) {
+      showNotice('Bütün başlanğıc B2C/B2B məhsulları artıq anbarda mövcuddur');
+      return;
+    }
+
+    const batch = writeBatch(db);
+    if (
+      !storefrontMetaRef.current.ownerId ||
+      storefrontMetaRef.current.ownerId !== user.uid ||
+      storefrontMetaRef.current.ownerEmail?.toLowerCase() !==
+        STOREFRONT_OWNER_EMAIL.toLowerCase()
+    ) {
+      const rs = receiptSettingsRef.current;
+      const seedMeta: Record<string, unknown> = {
+        storeName: (rs.storeName || DEFAULT_STOREFRONT_META.storeName).slice(
+          0,
+          STOREFRONT_LIMITS.STORE_NAME_MAX
+        ),
+        subtitle: DEFAULT_STOREFRONT_META.subtitle,
+        heroHeadline: DEFAULT_STOREFRONT_META.heroHeadline,
+        heroSubtext: DEFAULT_STOREFRONT_META.heroSubtext,
+        workingHours: DEFAULT_STOREFRONT_META.workingHours,
+        showOutOfStock: false,
+        ownerId: user.uid,
+        ownerEmail: STOREFRONT_OWNER_EMAIL.toLowerCase(),
+        updatedAt: serverTimestamp(),
+      };
+      if (rs.address?.trim()) {
+        seedMeta.address = rs.address.trim().slice(0, STOREFRONT_LIMITS.ADDRESS_MAX);
+      }
+      if (rs.phone?.trim()) {
+        seedMeta.phone = rs.phone.trim().slice(0, STOREFRONT_LIMITS.PHONE_MAX);
+      }
+      batch.set(doc(db, 'storefront_meta', 'main'), seedMeta);
+    }
+
+    for (const seed of missingSeeds) {
+      const productId = makeSafeDocId('prod');
+      const docData: Record<string, unknown> = {
+        name: seed.name,
+        barcode: seed.barcode,
+        barcodeFormat: 'SKU',
+        category: seed.category,
+        subCategory: seed.subCategory,
+        brand: seed.brand,
+        usageScope: seed.usageScope,
+        quantity: seed.quantity,
+        unit: seed.unit,
+        purchasePrice: seed.purchasePrice,
+        salePrice: seed.salePrice,
+        minStock: 10,
+        wholesalePrice: seed.wholesalePrice,
+        wholesaleMinQty: seed.wholesaleMinQty,
+        bulkPrice: seed.bulkPrice,
+        dimensions: seed.dimensions,
+        color: seed.color,
+        packSize: seed.packSize,
+        originCountry: seed.originCountry,
+        shelfLocation: seed.shelfLocation,
+        notes: seed.notes,
+        icon: seed.icon,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof seed.compareAtPrice === 'number') {
+        docData.compareAtPrice = seed.compareAtPrice;
+      }
+      if (seed.isBestSeller) docData.isBestSeller = true;
+      if (seed.isNewArrival) docData.isNewArrival = true;
+      if (seed.isBundle) docData.isBundle = true;
+
+      batch.set(doc(db, 'products', productId), docData);
+      batch.set(
+        doc(db, 'public_products', productId),
+        buildPublicProductPayload(
+          {
+            id: productId,
+            ...seed,
+          },
+          true,
+          user.uid,
+          STOREFRONT_OWNER_EMAIL
+        )
+      );
+    }
+
+    await runOfflineSafeWrite(
+      () => batch.commit(),
+      OperationType.CREATE,
+      'products:starter_seed'
+    );
+    showNotice(
+      `${missingSeeds.length} ədəd B2C/B2B məktəb və ofis məhsulu kataloqa əlavə edildi`
+    );
+  }, [user, isStorefrontCatalogOwner, showNotice]);
 
   const handleFetchStocktakeItems = useCallback(
     async (stocktakeId: string): Promise<StocktakeItemRecord[]> => {
@@ -2456,8 +5135,25 @@ function MainApp() {
     try {
       if (deleteTargetProduct) {
         const path = `products/${deleteTargetProduct.id}`;
+        const hasPublicCopy = publicProductsRef.current.some(
+          (p) => p.id === deleteTargetProduct.id
+        );
+        const hasPrivateCopy =
+          productsRef.current.some((p) => p.id === deleteTargetProduct.id) ||
+          Boolean(
+            storefrontSourceProductsRef.current?.some(
+              (p) => p.id === deleteTargetProduct.id
+            )
+          );
+        const batch = writeBatch(db);
+        if (hasPrivateCopy) {
+          batch.delete(doc(db, 'products', deleteTargetProduct.id));
+        }
+        if (hasPublicCopy && (isStorefrontCatalogOwner || isAdmin)) {
+          batch.delete(doc(db, 'public_products', deleteTargetProduct.id));
+        }
         await runOfflineSafeWrite(
-          () => deleteDoc(doc(db, 'products', deleteTargetProduct.id)),
+          () => batch.commit(),
           OperationType.DELETE,
           path
         );
@@ -2548,6 +5244,15 @@ function MainApp() {
         );
         showNotice('Sayım aktı silindi');
         setDeleteTargetStocktake(null);
+      } else if (deleteTargetPublicOrder) {
+        const path = `public_orders/${deleteTargetPublicOrder.id}`;
+        await runOfflineSafeWrite(
+          () => deleteDoc(doc(db, 'public_orders', deleteTargetPublicOrder.id)),
+          OperationType.DELETE,
+          path
+        );
+        showNotice('Onlayn sifariş silindi');
+        setDeleteTargetPublicOrder(null);
       } else if (deleteTargetAuthUser) {
         const path = `authorized_users/${deleteTargetAuthUser.id}`;
         try {
@@ -2613,6 +5318,63 @@ function MainApp() {
     [scannerTarget, products, showNotice]
   );
 
+  const mergedCategories = useMemo(() => {
+    const byId = new Map<string, CategoryItem>();
+    for (const c of storefrontSourceCategories) {
+      byId.set(c.id, c);
+    }
+    for (const c of categories) {
+      byId.set(c.id, c);
+    }
+    return Array.from(byId.values());
+  }, [categories, storefrontSourceCategories]);
+
+  const unifiedCatalogProducts = useMemo(() => {
+    const byId = new Map<string, Product>();
+    if (!isStorefrontCatalogOwner && storefrontSourceProducts) {
+      for (const p of storefrontSourceProducts) {
+        byId.set(p.id, p);
+      }
+    }
+    for (const p of products) {
+      if (!byId.has(p.id)) {
+        byId.set(p.id, p);
+      }
+    }
+    return Array.from(byId.values());
+  }, [isStorefrontCatalogOwner, storefrontSourceProducts, products]);
+
+  const subCategoriesByCategory = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    const addSub = (cat: string, sub?: string) => {
+      if (!cat || !sub?.trim()) return;
+      if (!map[cat]) map[cat] = [];
+      const clean = sub.trim();
+      if (!map[cat].includes(clean)) map[cat].push(clean);
+    };
+    for (const c of mergedCategories) {
+      for (const s of c.subCategories || []) addSub(c.name, s);
+    }
+    for (const sc of storefrontMeta.storefrontCategories || []) {
+      for (const s of sc.subCategories || []) addSub(sc.name, s);
+    }
+    for (const p of unifiedCatalogProducts) {
+      addSub(p.category, p.subCategory);
+    }
+    return map;
+  }, [mergedCategories, storefrontMeta.storefrontCategories, unifiedCatalogProducts]);
+
+  const drawerCategoryNames = useMemo(() => {
+    const names = new Set<string>([...DEFAULT_CATEGORIES]);
+    for (const c of mergedCategories) {
+      if (c.name.trim()) names.add(c.name.trim());
+    }
+    for (const sc of storefrontMeta.storefrontCategories || []) {
+      if (sc.name.trim()) names.add(sc.name.trim());
+    }
+    return Array.from(names);
+  }, [mergedCategories, storefrontMeta.storefrontCategories]);
+
   const productIconMap = useMemo(() => {
     const map = new Map<string, StationeryIconId>();
     for (const p of products) {
@@ -2637,6 +5399,7 @@ function MainApp() {
       deleteTargetSale ||
       deleteTargetDebt ||
       deleteTargetStocktake ||
+      deleteTargetPublicOrder ||
       deleteTargetAuthUser
   );
 
@@ -2676,6 +5439,7 @@ function MainApp() {
           deleteTargetSale ||
           deleteTargetDebt ||
           deleteTargetStocktake ||
+          deleteTargetPublicOrder ||
           deleteTargetAuthUser
       );
       if (!anyBlockingModalOpen) {
@@ -2710,10 +5474,42 @@ function MainApp() {
       deleteTargetSale,
       deleteTargetDebt,
       deleteTargetStocktake,
+      deleteTargetPublicOrder,
       deleteTargetAuthUser,
       handleBarcodeDetected,
     ]
   );
+
+  const storefrontCustomerUser =
+    serverAuthSession?.role === 'customer'
+      ? {
+          displayName: serverAuthSession.displayName,
+          email: serverAuthSession.email,
+          phone: serverAuthSession.phone,
+        }
+      : user && !isAuthorizedStoreUser
+      ? {
+          displayName: user.displayName || user.email || 'Müştəri',
+          email: user.email || '',
+        }
+      : null;
+
+  if (appRoute === 'site') {
+    return (
+      <>
+        <PublicStorefront
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          customerUser={storefrontCustomerUser}
+          onAuthSessionSuccess={handleStorefrontAuthSuccess}
+          onCustomerGoogleSignIn={handleCustomerGoogleSignIn}
+          onCustomerSignOut={handleSignOut}
+          onOpenLogin={() => navigateAppRoute('panel')}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
 
   if (!authReady || !accessChecked) {
     return (
@@ -2725,7 +5521,7 @@ function MainApp() {
     );
   }
 
-  if (!user || !isAuthorizedStoreUser) {
+  if (!user || !isAuthorizedStoreUser || !panelLoginUnlocked) {
     return (
       <>
         <AuthScreen
@@ -2735,9 +5531,18 @@ function MainApp() {
           authError={authError}
           busy={authBusy}
           theme={theme}
+          serverSession={serverAuthSession}
+          hasAuthorizedGoogleUser={Boolean(user && isAuthorizedStoreUser)}
+          authorizedGoogleEmail={user && isAuthorizedStoreUser ? user.email : null}
           onToggleTheme={toggleTheme}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
+          onServerAuthenticated={handleServerAuthenticated}
+          onClearServerSession={() => {
+            setServerAuthSession(null);
+            setPanelLoginUnlocked(false);
+          }}
+          onOpenPublicSite={() => navigateAppRoute('site')}
         />
         <OfflineIndicator />
       </>
@@ -2747,7 +5552,7 @@ function MainApp() {
   return (
     <>
       <GlobalBarcodeListener
-        enabled={isAuthorizedStoreUser && !isScreenLocked}
+        enabled={appRoute === 'panel' && isAuthorizedStoreUser && !isScreenLocked}
         onScan={handleGlobalBarcodeScan}
       />
 
@@ -2760,7 +5565,7 @@ function MainApp() {
         theme={theme}
         onToggleTheme={toggleTheme}
         products={products}
-        customCategories={categories}
+        customCategories={mergedCategories}
         sales={sales}
         debts={debts}
         stocktakes={stocktakes}
@@ -2842,6 +5647,44 @@ function MainApp() {
         onRequestDeleteStocktake={(stocktake) => setDeleteTargetStocktake(stocktake)}
         onAddAuthorizedUser={handleAddAuthorizedUser}
         onRequestDeleteAuthorizedUser={(authUser) => setDeleteTargetAuthUser(authUser)}
+        publicProducts={
+          isStorefrontCatalogOwner
+            ? publicProducts
+            : publicProducts.filter(
+                (p) =>
+                  p.ownerEmail?.toLowerCase() ===
+                    STOREFRONT_OWNER_EMAIL.toLowerCase() ||
+                  (storefrontMeta.ownerId ? p.ownerId === storefrontMeta.ownerId : false)
+              )
+        }
+        publicOrders={publicOrders}
+        promoCodes={promoCodes}
+        storefrontMeta={storefrontMeta}
+        storefrontCatalogProducts={
+          isStorefrontCatalogOwner ? undefined : storefrontSourceProducts ?? []
+        }
+        isStorefrontCatalogOwner={isStorefrontCatalogOwner}
+        storefrontSourceEmail={STOREFRONT_OWNER_EMAIL}
+        onOpenPublicSite={() => navigateAppRoute('site')}
+        onSyncAllToStorefront={handleSyncAllToStorefront}
+        onSeedStarterStorefront={handleSeedStarterStorefront}
+        onSaveStorefrontMeta={handleSaveStorefrontMeta}
+        onTogglePublicProductVisibility={handleTogglePublicProductVisibility}
+        onBulkAdjustProductPrices={handleBulkAdjustProductPrices}
+        onInlineUpdateProduct={handleInlineUpdateProduct}
+        onBulkUpdateVisibility={handleBulkUpdateVisibility}
+        onBulkAdjustStock={handleBulkAdjustStock}
+        onCloneProduct={handleCloneProduct}
+        onRenameCategory={handleRenameCategory}
+        onUpdateCategorySubCategories={handleUpdateCategorySubCategories}
+        onSaveStorefrontCategoriesOrder={handleSaveStorefrontCategoriesOrder}
+        onSaveManagedBrands={handleSaveManagedBrands}
+        onSavePromoCode={handleSavePromoCode}
+        onTogglePromoCodeActive={handleTogglePromoCodeActive}
+        onDeletePromoCode={handleDeletePromoCode}
+        onSavePromoBanner={handleSavePromoBanner}
+        onUpdatePublicOrderStatus={handleUpdatePublicOrderStatus}
+        onRequestDeletePublicOrder={(order) => setDeleteTargetPublicOrder(order)}
       />
 
       <ProductDrawer
@@ -2849,8 +5692,10 @@ function MainApp() {
         mode={drawerMode}
         product={editingProduct}
         initialBarcode={initialBarcode}
-        categories={categories.map((c) => c.name)}
-        existingProducts={products}
+        categories={drawerCategoryNames}
+        managedBrands={storefrontMeta.brands || []}
+        subCategoriesByCategory={subCategoriesByCategory}
+        existingProducts={unifiedCatalogProducts}
         onClose={() => {
           createdFromStocktakeRef.current = false;
           setDrawerOpen(false);
@@ -2968,6 +5813,7 @@ function MainApp() {
             deleteTargetSale ||
             deleteTargetDebt ||
             deleteTargetStocktake ||
+            deleteTargetPublicOrder ||
             deleteTargetAuthUser
         )}
         title={
@@ -2979,6 +5825,8 @@ function MainApp() {
             ? `"${deleteTargetDebt.counterpartyName}" borc qeydi silinsin?`
             : deleteTargetStocktake
             ? `"${deleteTargetStocktake.title}" sayım aktı silinsin?`
+            : deleteTargetPublicOrder
+            ? `"${deleteTargetPublicOrder.orderNumber}" onlayn sifarişi silinsin?`
             : deleteTargetAuthUser
             ? `"${deleteTargetAuthUser.email}" giriş icazəsi ləğv edilsin?`
             : `"${deleteTargetCategory?.name}" kateqoriyası silinsin?`
@@ -2992,6 +5840,8 @@ function MainApp() {
             ? 'Bu borc qeydi və bütün əlaqəli ödəniş tarixçəsi silinəcək.'
             : deleteTargetStocktake
             ? 'Bu sayım aktı və daxilindəki bütün sayım sətirləri tarixçədən silinəcək (mövcud anbar stokları dəyişməyəcək).'
+            : deleteTargetPublicOrder
+            ? 'Bu onlayn sifariş qeydi sistemdən silinəcək (anbar stokuna təsir etmir).'
             : deleteTargetAuthUser
             ? 'Bu hesab artıq mağaza sisteminə daxil ola bilməyəcək. İstədiyiniz vaxt yenidən əlavə edə bilərsiniz.'
             : 'Bu kateqoriya siyahıdan silinəcək. Bu kateqoriyaya aid mövcud məhsullar silinməyəcək.'
@@ -3003,6 +5853,7 @@ function MainApp() {
           setDeleteTargetSale(null);
           setDeleteTargetDebt(null);
           setDeleteTargetStocktake(null);
+          setDeleteTargetPublicOrder(null);
           setDeleteTargetAuthUser(null);
         }}
         onConfirm={handleConfirmDelete}

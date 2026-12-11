@@ -1049,6 +1049,9 @@ export function SalesReportModule({
                       <span className="font-mono tabular-nums truncate">
                         {formatDateTime(sale.soldAt, sale.id)}
                         {sale.receiptNumber ? ` · ${sale.receiptNumber}` : ''}
+                        {sale.paymentMethod
+                          ? ` · ${formatPaymentMethodLabel(sale.paymentMethod)}`
+                          : ''}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
                         {canReturnSale(sale) ? (

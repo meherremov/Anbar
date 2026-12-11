@@ -5,13 +5,22 @@ export const FIELD_LIMITS = {
   BARCODE_MAX: 64,
   BARCODE_FORMAT_MAX: 32,
   CATEGORY_MAX: 64,
+  SUBCATEGORY_MAX: 64,
   BRAND_MAX: 80,
   UNIT_MAX: 24,
   SHELF_MAX: 64,
   NOTES_MAX: 500,
   ICON_MAX: 40,
+  DIMENSIONS_MAX: 64,
+  COLOR_MAX: 40,
+  PACK_SIZE_MAX: 40,
+  ORIGIN_COUNTRY_MAX: 64,
+  IMAGE_URL_MAX: 500,
+  IMAGE_DATA_URL_MAX: 150000,
   NUMERIC_MAX: 100000000,
 } as const;
+
+export type UsageScope = 'school' | 'office' | 'both';
 
 export const STATIONERY_ICON_IDS = [
   'pen',
@@ -39,6 +48,11 @@ export type StationeryIconId = (typeof STATIONERY_ICON_IDS)[number];
 export const BARCODE_PATTERN = /^[A-Za-z0-9_\-./+:=?&%# ]+$/;
 
 export const DEFAULT_CATEGORIES = [
+  'Yazı alətləri',
+  'Kağız və dəftər məhsulları',
+  'Ofis təşkilatçıları və arxivləmə',
+  'Məktəb çantaları və rəsm ləvazimatları',
+  'Ofis texnikası və sərf materialları',
   'Kağız və Dəftər',
   'Qələm və Marker',
   'Qovluq və Arxiv',
@@ -72,6 +86,21 @@ export interface Product {
   shelfLocation?: string;
   notes?: string;
   icon?: StationeryIconId;
+  subCategory?: string;
+  usageScope?: UsageScope;
+  compareAtPrice?: number;
+  wholesalePrice?: number;
+  wholesaleMinQty?: number;
+  bulkPrice?: number;
+  isBestSeller?: boolean;
+  isNewArrival?: boolean;
+  isBundle?: boolean;
+  dimensions?: string;
+  color?: string;
+  packSize?: string;
+  originCountry?: string;
+  imageUrl?: string;
+  imageDataUrl?: string;
   ownerId: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
@@ -91,16 +120,34 @@ export interface ProductFormValues {
   shelfLocation: string;
   notes: string;
   icon: string;
+  subCategory: string;
+  usageScope: '' | UsageScope;
+  compareAtPrice: string;
+  wholesalePrice: string;
+  wholesaleMinQty: string;
+  bulkPrice: string;
+  isBestSeller: boolean;
+  isNewArrival: boolean;
+  isBundle: boolean;
+  dimensions: string;
+  color: string;
+  packSize: string;
+  originCountry: string;
+  imageUrl: string;
+  imageDataUrl: string;
 }
 
 export interface CategoryItem {
   id: string;
   name: string;
+  subCategories?: string[];
+  sortOrder?: number;
   ownerId: string;
   createdAt: Timestamp | null;
+  updatedAt?: Timestamp | null;
 }
 
-export type PaymentMethod = 'cash' | 'card' | 'c2c' | 'mobile';
+export type PaymentMethod = 'cash' | 'card' | 'c2c' | 'mobile' | 'transfer';
 export type ThermalPaperWidth = '80mm' | '58mm';
 
 export function formatPaymentMethodLabel(method?: PaymentMethod): string {
@@ -111,6 +158,8 @@ export function formatPaymentMethodLabel(method?: PaymentMethod): string {
       return 'C2C (Kartdan karta)';
     case 'mobile':
       return 'Mobil ödəniş';
+    case 'transfer':
+      return 'Köçürmə';
     case 'cash':
     default:
       return 'Nağd';
@@ -573,6 +622,7 @@ export interface AuthorizedUser {
   id: string;
   email: string;
   label?: string;
+  uid?: string;
   addedBy: string;
   createdAt: Timestamp | null;
 }
@@ -688,6 +738,183 @@ export interface StocktakeLineDraft {
   lastScannedAt?: number;
 }
 
+export const STOREFRONT_LIMITS = {
+  STORE_NAME_MAX: 80,
+  SUBTITLE_MAX: 120,
+  ADDRESS_MAX: 140,
+  PHONE_MAX: 40,
+  WHATSAPP_MAX: 40,
+  WORKING_HOURS_MAX: 80,
+  HERO_HEADLINE_MAX: 120,
+  HERO_SUBTEXT_MAX: 240,
+} as const;
+
+export const PUBLIC_ORDER_LIMITS = {
+  ORDER_NUMBER_MAX: 40,
+  CUSTOMER_NAME_MAX: 120,
+  CUSTOMER_PHONE_MAX: 40,
+  DELIVERY_ADDRESS_MAX: 240,
+  NOTE_MAX: 500,
+  COMPANY_NAME_MAX: 160,
+  TAX_ID_MAX: 20,
+  CONTACT_PERSON_MAX: 120,
+  PROMO_CODE_MAX: 32,
+  MAX_ITEMS: 40,
+} as const;
+
+export interface PublicProduct {
+  id: string;
+  productId: string;
+  name: string;
+  category: string;
+  brand?: string;
+  unit: string;
+  salePrice: number;
+  stockQuantity: number;
+  inStock: boolean;
+  icon?: StationeryIconId;
+  sku?: string;
+  subCategory?: string;
+  usageScope?: UsageScope;
+  compareAtPrice?: number;
+  wholesalePrice?: number;
+  wholesaleMinQty?: number;
+  bulkPrice?: number;
+  isBestSeller?: boolean;
+  isNewArrival?: boolean;
+  isBundle?: boolean;
+  dimensions?: string;
+  color?: string;
+  packSize?: string;
+  originCountry?: string;
+  description?: string;
+  imageKey?: string;
+  imageUrl?: string;
+  imageDataUrl?: string;
+  visible: boolean;
+  ownerId: string;
+  ownerEmail?: string;
+  updatedAt: Timestamp | null;
+}
+
+export interface StorefrontCategoryConfig {
+  name: string;
+  subCategories: string[];
+}
+
+export interface StorefrontMeta {
+  storeName: string;
+  subtitle: string;
+  address: string;
+  phone: string;
+  whatsapp: string;
+  workingHours: string;
+  heroHeadline: string;
+  heroSubtext: string;
+  showOutOfStock: boolean;
+  courierFee?: number;
+  freeCourierThreshold?: number;
+  brands?: string[];
+  storefrontCategories?: StorefrontCategoryConfig[];
+  promoBannerEnabled?: boolean;
+  promoBannerBadge?: string;
+  promoBannerText?: string;
+  promoBannerLink?: string;
+  ownerId: string;
+  ownerEmail?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export const DEFAULT_STOREFRONT_META: Omit<StorefrontMeta, 'ownerId'> = {
+  storeName: 'Məktəbli',
+  subtitle: 'Məktəb, Ofis və Korporativ Təchizat',
+  address: '',
+  phone: '',
+  whatsapp: '',
+  workingHours: 'B.e–Şənbə 09:00 – 20:00',
+  heroHeadline: 'Məktəb, ofis və korporativ təchizat üçün vahid platforma',
+  heroSubtext:
+    'Pərakəndə və topdan sifarişlər, e-Qaimə dəstəyi, anbarla canlı sinxronlaşma və Bakı daxili sürətli çatdırılma.',
+  showOutOfStock: false,
+  courierFee: 5,
+  freeCourierThreshold: 100,
+  brands: [],
+  storefrontCategories: [],
+  promoBannerEnabled: false,
+  promoBannerBadge: 'AKSİYA',
+  promoBannerText: '',
+  promoBannerLink: '',
+};
+
+export const PROMO_CODE_PATTERN = /^[A-Z0-9_\-]+$/;
+
+export interface PromoCodeRecord {
+  id: string;
+  code: string;
+  label: string;
+  percent: number;
+  minSubtotal: number;
+  expiresAt?: string;
+  usageLimit?: number;
+  usedCount: number;
+  active: boolean;
+  ownerId: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type PublicOrderStatus =
+  | 'new'
+  | 'confirmed'
+  | 'preparing'
+  | 'shipping'
+  | 'completed'
+  | 'cancelled';
+
+export type PublicOrderCustomerType = 'retail' | 'corporate';
+export type PublicOrderDeliveryMethod = 'courier' | 'pickup';
+export type PublicOrderPaymentMethod =
+  | 'cash_on_delivery'
+  | 'online_card'
+  | 'bank_transfer';
+
+export interface PublicOrderItem {
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
+export interface PublicOrder {
+  id: string;
+  orderNumber: string;
+  storeOwnerId: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryAddress?: string;
+  note?: string;
+  items: PublicOrderItem[];
+  itemCount: number;
+  totalAmount: number;
+  status: PublicOrderStatus;
+  stockDeducted?: boolean;
+  customerType?: PublicOrderCustomerType;
+  companyName?: string;
+  companyTaxId?: string;
+  contactPerson?: string;
+  requiresEInvoice?: boolean;
+  deliveryMethod?: PublicOrderDeliveryMethod;
+  paymentMethod?: PublicOrderPaymentMethod;
+  promoCode?: string;
+  discountAmount?: number;
+  deliveryFee?: number;
+  subtotalAmount?: number;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
 export type StockFilter = 'all' | 'in_stock' | 'low_stock' | 'out_of_stock';
 export type SortOption = 'updated_desc' | 'name_asc' | 'qty_asc' | 'price_desc';
 export type ActiveView =
@@ -700,5 +927,9 @@ export type ActiveView =
   | 'stocktake'
   | 'sales'
   | 'debts'
+  | 'orders'
+  | 'customers'
+  | 'campaigns'
+  | 'storefront'
   | 'users'
   | 'settings';

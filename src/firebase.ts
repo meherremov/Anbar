@@ -10,6 +10,7 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const OWNER_EMAIL = 'sabirismayil01@gmail.com';
+export const STOREFRONT_OWNER_EMAIL = 'elman.axundov.2021@gmail.com';
 
 const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(

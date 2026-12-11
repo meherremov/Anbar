@@ -6,6 +6,7 @@ import {
   type BarcodeScanResult,
   type ProductFormValues,
   type StationeryIconId,
+  type UsageScope,
 } from '../types/inventory';
 import {
   isValidStationeryIconId,
@@ -228,6 +229,21 @@ export interface ValidatedProductPayload {
   shelfLocation?: string;
   notes?: string;
   icon: StationeryIconId;
+  subCategory?: string;
+  usageScope?: UsageScope;
+  compareAtPrice?: number;
+  wholesalePrice?: number;
+  wholesaleMinQty?: number;
+  bulkPrice?: number;
+  isBestSeller?: boolean;
+  isNewArrival?: boolean;
+  isBundle?: boolean;
+  dimensions?: string;
+  color?: string;
+  packSize?: string;
+  originCountry?: string;
+  imageUrl?: string;
+  imageDataUrl?: string;
 }
 
 export function parseLocaleNumber(raw: string): number {
@@ -336,6 +352,106 @@ export function validateAndSanitizeProduct(
   const notes = values.notes.trim().slice(0, FIELD_LIMITS.NOTES_MAX);
   if (notes) {
     payload.notes = notes;
+  }
+
+  const subCategory = values.subCategory.trim().slice(0, FIELD_LIMITS.SUBCATEGORY_MAX);
+  if (subCategory) {
+    payload.subCategory = subCategory;
+  }
+
+  if (
+    values.usageScope === 'school' ||
+    values.usageScope === 'office' ||
+    values.usageScope === 'both'
+  ) {
+    payload.usageScope = values.usageScope;
+  }
+
+  if (values.compareAtPrice.trim() !== '') {
+    const compareAt = parseLocaleNumber(values.compareAtPrice);
+    if (
+      Number.isNaN(compareAt) ||
+      compareAt < 0 ||
+      compareAt > FIELD_LIMITS.NUMERIC_MAX
+    ) {
+      return { ok: false, error: 'Köhnə (endirimdən əvvəlki) qiymət düzgün deyil.' };
+    }
+    payload.compareAtPrice = Math.round(compareAt * 100) / 100;
+  }
+
+  if (values.wholesalePrice.trim() !== '') {
+    const wholesale = parseLocaleNumber(values.wholesalePrice);
+    if (
+      Number.isNaN(wholesale) ||
+      wholesale < 0 ||
+      wholesale > FIELD_LIMITS.NUMERIC_MAX
+    ) {
+      return { ok: false, error: 'Topdan qiymət (10+ ədəd) düzgün daxil edilməyib.' };
+    }
+    payload.wholesalePrice = Math.round(wholesale * 100) / 100;
+  }
+
+  if (values.wholesaleMinQty.trim() !== '') {
+    const minQty = parseLocaleNumber(values.wholesaleMinQty);
+    if (
+      Number.isNaN(minQty) ||
+      minQty < 0 ||
+      minQty > FIELD_LIMITS.NUMERIC_MAX
+    ) {
+      return { ok: false, error: 'Topdan minimum say düzgün daxil edilməyib.' };
+    }
+    payload.wholesaleMinQty = Math.round(minQty);
+  }
+
+  if (values.bulkPrice.trim() !== '') {
+    const bulk = parseLocaleNumber(values.bulkPrice);
+    if (Number.isNaN(bulk) || bulk < 0 || bulk > FIELD_LIMITS.NUMERIC_MAX) {
+      return { ok: false, error: 'Korporativ qiymət (50+ ədəd) düzgün daxil edilməyib.' };
+    }
+    payload.bulkPrice = Math.round(bulk * 100) / 100;
+  }
+
+  if (values.isBestSeller) payload.isBestSeller = true;
+  if (values.isNewArrival) payload.isNewArrival = true;
+  if (values.isBundle) payload.isBundle = true;
+
+  const dimensions = values.dimensions.trim().slice(0, FIELD_LIMITS.DIMENSIONS_MAX);
+  if (dimensions) payload.dimensions = dimensions;
+
+  const color = values.color.trim().slice(0, FIELD_LIMITS.COLOR_MAX);
+  if (color) payload.color = color;
+
+  const packSize = values.packSize.trim().slice(0, FIELD_LIMITS.PACK_SIZE_MAX);
+  if (packSize) payload.packSize = packSize;
+
+  const originCountry = values.originCountry
+    .trim()
+    .slice(0, FIELD_LIMITS.ORIGIN_COUNTRY_MAX);
+  if (originCountry) payload.originCountry = originCountry;
+
+  const imageUrl = (values.imageUrl || '').trim();
+  if (imageUrl) {
+    if (imageUrl.length > FIELD_LIMITS.IMAGE_URL_MAX || !/^(https?:\/\/|\/)/i.test(imageUrl)) {
+      return {
+        ok: false,
+        error: 'Şəkil linki https://, http:// və ya / ilə başlamalıdır (maks. 500 simvol).',
+      };
+    }
+    payload.imageUrl = imageUrl;
+  }
+
+  const imageDataUrl = (values.imageDataUrl || '').trim();
+  if (imageDataUrl) {
+    if (
+      imageDataUrl.length > FIELD_LIMITS.IMAGE_DATA_URL_MAX ||
+      !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(imageDataUrl)
+    ) {
+      return {
+        ok: false,
+        error: 'Yüklənən şəkil formatı və ya ölçüsü uyğun deyil.',
+      };
+    }
+    payload.imageDataUrl = imageDataUrl;
   }
 
   return { ok: true, data: payload };

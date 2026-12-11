@@ -2,22 +2,34 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-catalog-arial: Arial, "Arimo", "Noto Sans", Helvetica, sans-serif;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #f0f4f9;
-    color: #0f172a;
+    background-color: #f6f7f9;
+    color: #0d1b2a;
     color-scheme: light;
+    scroll-behavior: smooth;
   }
 
   html.dark {
-    background-color: #0b1120;
+    background-color: #080e1a;
     color: #f1f5f9;
     color-scheme: dark;
+  }
+
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+  }
+
+  .font-catalog-arial {
+    font-family: var(--font-catalog-arial);
   }
 
   .tabular-nums {
@@ -43,15 +55,15 @@
   }
 }
 
-/* Thermal POS Receipt Print Styling (Zyklen Z-604 / 58mm & 80mm ESC/POS drivers) */
-#thermal-receipt-print-root {
+/* Thermal POS Receipt & A4 Invoice Print Styling */
+#thermal-receipt-print-root,
+#invoice-print-root {
   display: none;
 }
 
 @media print {
   @page {
-    size: 80mm auto;
-    margin: 0;
+    margin: 8mm;
   }
 
   html,
@@ -68,14 +80,15 @@
     print-color-adjust: exact !important;
   }
 
-  body > *:not(#thermal-receipt-print-root),
+  body:not([data-invoice-print-only="true"]) > *:not(#thermal-receipt-print-root),
   body[data-thermal-print-only="true"] > *:not(#thermal-receipt-print-root),
+  body[data-invoice-print-only="true"] > *:not(#invoice-print-root),
   .thermal-print-hidden {
     display: none !important;
     visibility: hidden !important;
   }
 
-  #thermal-receipt-print-root {
+  body:not([data-invoice-print-only="true"]) #thermal-receipt-print-root {
     display: block !important;
     visibility: visible !important;
     position: static !important;
@@ -88,11 +101,25 @@
     color: #000000 !important;
   }
 
-  #thermal-receipt-print-root[data-paper-width="58mm"] {
+  body:not([data-invoice-print-only="true"]) #thermal-receipt-print-root[data-paper-width="58mm"] {
     max-width: 58mm !important;
   }
 
-  #thermal-receipt-print-root * {
+  body[data-invoice-print-only="true"] #invoice-print-root {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    inset: auto !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 210mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  #thermal-receipt-print-root *,
+  #invoice-print-root * {
     visibility: visible !important;
   }
 }

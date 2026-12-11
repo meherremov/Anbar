@@ -91,6 +91,76 @@
           ],
           "description": "Optional stationery icon identifier displayed alongside the product."
         },
+        "subCategory": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional subcategory label."
+        },
+        "usageScope": {
+          "type": "string",
+          "enum": ["school", "office", "both"],
+          "maxLength": 16,
+          "description": "Target usage audience: school, office, or both."
+        },
+        "compareAtPrice": {
+          "type": "number",
+          "description": "Optional original price before discount in AZN."
+        },
+        "wholesalePrice": {
+          "type": "number",
+          "description": "Optional wholesale price in AZN (10+ units)."
+        },
+        "wholesaleMinQty": {
+          "type": "number",
+          "description": "Optional minimum quantity for wholesale tier (defaults to 10)."
+        },
+        "bulkPrice": {
+          "type": "number",
+          "description": "Optional corporate bulk price in AZN (50+ units)."
+        },
+        "isBestSeller": {
+          "type": "boolean",
+          "description": "Highlights product in Best Sellers showcase."
+        },
+        "isNewArrival": {
+          "type": "boolean",
+          "description": "Highlights product in New Arrivals."
+        },
+        "isBundle": {
+          "type": "boolean",
+          "description": "Marks product as a ready-to-buy office or school bundle."
+        },
+        "dimensions": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional size or dimensions specification."
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional color specification."
+        },
+        "packSize": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional package quantity specification."
+        },
+        "originCountry": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional country of manufacture."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional external HTTPS or local product image URL."
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "maxLength": 160000,
+          "pattern": "^(|data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Optional compressed product image data URL."
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -132,6 +202,14 @@
           "maxLength": 64,
           "description": "Category label."
         },
+        "subCategories": {
+          "type": "array",
+          "description": "Optional sub-category labels belonging to this category."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Optional ascending display order index."
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -142,6 +220,11 @@
           "type": "string",
           "format": "date-time",
           "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server update timestamp."
         }
       },
       "required": [
@@ -216,9 +299,9 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["cash", "card", "c2c", "mobile"],
+          "enum": ["cash", "card", "c2c", "mobile", "transfer"],
           "maxLength": 16,
-          "description": "Optional payment method ('cash', 'card', 'c2c', or 'mobile')."
+          "description": "Optional payment method ('cash', 'card', 'c2c', 'mobile', or 'transfer')."
         },
         "discountAmount": {
           "type": "number",
@@ -282,6 +365,11 @@
           "type": "string",
           "maxLength": 80,
           "description": "Optional display label or note for the authorized person."
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional Firebase Auth UID recorded when the authorized user signs in."
         },
         "addedBy": {
           "type": "string",
@@ -766,6 +854,493 @@
         "diffValue",
         "createdAt"
       ]
+    },
+    "PublicProduct": {
+      "title": "PublicProduct",
+      "description": "Sanitized public storefront catalog item mirrored from warehouse products without cost prices or private notes.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Source warehouse product document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Public product display name."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Product category."
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional brand name."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Unit of measure."
+        },
+        "salePrice": {
+          "type": "number",
+          "description": "Public retail price in AZN."
+        },
+        "stockQuantity": {
+          "type": "number",
+          "description": "Available retail stock count."
+        },
+        "inStock": {
+          "type": "boolean",
+          "description": "Whether the item is currently in stock."
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional stationery category icon identifier."
+        },
+        "sku": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Public product SKU / stock code mirrored from barcode."
+        },
+        "subCategory": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional subcategory label."
+        },
+        "usageScope": {
+          "type": "string",
+          "enum": ["school", "office", "both"],
+          "maxLength": 16,
+          "description": "Usage scope (school, office, both)."
+        },
+        "compareAtPrice": {
+          "type": "number",
+          "description": "Optional original price before discount in AZN."
+        },
+        "wholesalePrice": {
+          "type": "number",
+          "description": "Optional wholesale price in AZN (10+ units)."
+        },
+        "wholesaleMinQty": {
+          "type": "number",
+          "description": "Optional wholesale threshold quantity."
+        },
+        "bulkPrice": {
+          "type": "number",
+          "description": "Optional corporate bulk price in AZN (50+ units)."
+        },
+        "isBestSeller": {
+          "type": "boolean",
+          "description": "Marks product as Best Seller."
+        },
+        "isNewArrival": {
+          "type": "boolean",
+          "description": "Marks product as New Arrival."
+        },
+        "isBundle": {
+          "type": "boolean",
+          "description": "Marks product as Ready Office/School Bundle."
+        },
+        "dimensions": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional size or dimensions specification."
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional color specification."
+        },
+        "packSize": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional package count specification."
+        },
+        "originCountry": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional country of origin."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional public product description."
+        },
+        "imageKey": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional bundled category visual key."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional public product image URL."
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "maxLength": 160000,
+          "pattern": "^(|data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Optional compressed product image data URL."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "Whether the product is visible on the public /sayt storefront."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the store owner."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional normalized lowercase email of the storefront catalog owner."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last synchronization timestamp."
+        }
+      },
+      "required": [
+        "productId",
+        "name",
+        "category",
+        "unit",
+        "salePrice",
+        "stockQuantity",
+        "inStock",
+        "visible",
+        "ownerId",
+        "updatedAt"
+      ]
+    },
+    "StorefrontMeta": {
+      "title": "StorefrontMeta",
+      "description": "Public storefront display branding, hero copy, tariffs, categories/brands, promo banner, and contact channels for /sayt.",
+      "type": "object",
+      "properties": {
+        "storeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public store name."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional store tagline."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Optional physical store address."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional public store phone number."
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional WhatsApp number for direct customer orders."
+        },
+        "workingHours": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional store opening hours."
+        },
+        "heroHeadline": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional storefront hero headline."
+        },
+        "heroSubtext": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional storefront hero supporting description."
+        },
+        "showOutOfStock": {
+          "type": "boolean",
+          "description": "Whether out-of-stock products remain visible on the public storefront."
+        },
+        "courierFee": {
+          "type": "number",
+          "description": "Standard Baku courier delivery fee in AZN."
+        },
+        "freeCourierThreshold": {
+          "type": "number",
+          "description": "Minimum subtotal in AZN for free courier delivery."
+        },
+        "brands": {
+          "type": "array",
+          "description": "Curated list of brands managed by store admins."
+        },
+        "storefrontCategories": {
+          "type": "array",
+          "description": "Curated list of ordered categories and sub-categories displayed on /sayt."
+        },
+        "promoBannerEnabled": {
+          "type": "boolean",
+          "description": "Whether the top promotional banner is active on /sayt."
+        },
+        "promoBannerBadge": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Badge label shown on the promotional banner."
+        },
+        "promoBannerText": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Promotional banner headline text."
+        },
+        "promoBannerLink": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Target category name or external/hash link when clicking banner."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the storefront owner."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional normalized lowercase email of the storefront catalog owner."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp."
+        }
+      },
+      "required": ["storeName", "showOutOfStock", "ownerId", "updatedAt"]
+    },
+    "PublicOrder": {
+      "title": "PublicOrder",
+      "description": "Customer order inquiry submitted from the public /sayt storefront.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Human-readable order code (e.g. ORD-261208-1234)."
+        },
+        "storeOwnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Owner UID referenced from storefront_meta/main."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Customer full name."
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 40,
+          "description": "Customer contact phone number."
+        },
+        "deliveryAddress": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional delivery address or pickup note."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional customer order note."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of ordered line items (1 to 40 items)."
+        },
+        "itemCount": {
+          "type": "number",
+          "description": "Total units ordered."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total estimated order amount in AZN."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "confirmed", "preparing", "shipping", "completed", "cancelled"],
+          "maxLength": 24,
+          "description": "Order fulfillment status."
+        },
+        "stockDeducted": {
+          "type": "boolean",
+          "description": "Whether warehouse stock has been deducted for this order."
+        },
+        "customerType": {
+          "type": "string",
+          "enum": ["retail", "corporate"],
+          "maxLength": 16,
+          "description": "Retail (B2C) or Corporate (B2B) customer."
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional legal entity or company name for B2B orders."
+        },
+        "companyTaxId": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Optional VÖEN tax identifier for corporate invoices."
+        },
+        "contactPerson": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional corporate contact representative."
+        },
+        "requiresEInvoice": {
+          "type": "boolean",
+          "description": "Whether official e-Qaimə is requested."
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "enum": ["courier", "pickup"],
+          "maxLength": 16,
+          "description": "Courier delivery or store pickup."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["cash_on_delivery", "online_card", "bank_transfer"],
+          "maxLength": 24,
+          "description": "Selected payment method."
+        },
+        "promoCode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Optional applied promo code."
+        },
+        "discountAmount": {
+          "type": "number",
+          "description": "Optional promo discount in AZN."
+        },
+        "deliveryFee": {
+          "type": "number",
+          "description": "Optional delivery fee in AZN."
+        },
+        "subtotalAmount": {
+          "type": "number",
+          "description": "Optional merchandise subtotal before promo & delivery in AZN."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server submission timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "orderNumber",
+        "storeOwnerId",
+        "customerName",
+        "customerPhone",
+        "items",
+        "itemCount",
+        "totalAmount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PromoCode": {
+      "title": "PromoCode",
+      "description": "Discount coupon code configured in Admin Panel and validated at /sayt checkout.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Uppercase normalized promo code identifier."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Campaign description label."
+        },
+        "percent": {
+          "type": "number",
+          "description": "Percentage discount from 1 to 90."
+        },
+        "minSubtotal": {
+          "type": "number",
+          "description": "Minimum cart subtotal in AZN required to apply coupon."
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+          "description": "Optional expiration date in YYYY-MM-DD format."
+        },
+        "usageLimit": {
+          "type": "number",
+          "description": "Optional maximum allowed redemptions."
+        },
+        "usedCount": {
+          "type": "number",
+          "description": "Number of times this code was redeemed in confirmed orders."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the coupon is active."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the creator."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "percent",
+        "minSubtotal",
+        "usedCount",
+        "active",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -810,6 +1385,30 @@
         "$ref": "#/entities/StocktakeItem"
       },
       "description": "Immutable itemized physical count rows for a parent stocktake record."
+    },
+    "/public_products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/PublicProduct"
+      },
+      "description": "Public storefront catalog items mirrored from warehouse products without cost prices."
+    },
+    "/storefront_meta/{metaId}": {
+      "schema": {
+        "$ref": "#/entities/StorefrontMeta"
+      },
+      "description": "Public storefront configuration and contact channels (singleton document 'main')."
+    },
+    "/public_orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/PublicOrder"
+      },
+      "description": "Customer orders submitted from /sayt, readable and manageable strictly by authorized store users in /panel."
+    },
+    "/promo_codes/{codeId}": {
+      "schema": {
+        "$ref": "#/entities/PromoCode"
+      },
+      "description": "Promotional discount codes managed in /panel and validated by exact key lookup on /sayt."
     },
     "/authorized_users/{emailId}": {
       "schema": {

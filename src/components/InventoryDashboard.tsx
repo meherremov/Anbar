@@ -2,27 +2,38 @@ import {
   AlertCircle,
   Barcode,
   BarChart3,
+  Bell,
   Calendar,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
   Clock,
-  FolderOpen,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  FolderTree,
+  Globe,
   Home,
   ImagePlus,
   Lock,
   LogOut,
+  Megaphone,
   Menu,
   Minus,
   Moon,
   Package,
   Pencil,
+  Percent,
   Plus,
-  Receipt,
+  RefreshCw,
   Search,
   Settings,
+  ShoppingBag,
   ShoppingCart,
   Sun,
   Trash2,
@@ -41,7 +52,6 @@ import {
 } from 'react';
 import {
   DEFAULT_CATEGORIES,
-  FIELD_LIMITS,
   getDebtRemainingAmount,
   getNetSaleAmount,
   getSaleCostAmount,
@@ -56,6 +66,10 @@ import {
   type DebtTransaction,
   type PaymentMethod,
   type Product,
+  type PromoCodeRecord,
+  type PublicOrder,
+  type PublicOrderStatus,
+  type PublicProduct,
   type ReceiptData,
   type ReceiptSettings,
   type SaleRecord,
@@ -65,10 +79,17 @@ import {
   type StockFilter,
   type StocktakeItemRecord,
   type StocktakeRecord,
+  type StorefrontCategoryConfig,
+  type StorefrontMeta,
 } from '../types/inventory';
+import { exportCatalogCsv, exportCatalogXlsx } from '../utils/catalogExport';
 import type { AppTheme } from '../utils/theme';
+import { AdminAnalyticsView } from './AdminAnalyticsView';
 import { AuthorizedUsersPanel } from './AuthorizedUsersPanel';
+import { CampaignsModule } from './CampaignsModule';
+import { CategoriesBrandsModule } from './CategoriesBrandsModule';
 import { CategoryValueChart } from './CategoryValueChart';
+import { CustomersModule } from './CustomersModule';
 import { DebtsModule, type DebtFormPayload } from './DebtsModule';
 import { PosWorkspace } from './PosWorkspace';
 import { ProductThumb } from './ProductThumb';
@@ -76,6 +97,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { SalesReportModule } from './SalesReportModule';
 import { SettingsPanel } from './SettingsPanel';
 import { StocktakeModule, type SaveStocktakePayload } from './StocktakeModule';
+import { StorefrontManagerModule } from './StorefrontManagerModule';
 
 interface InventoryDashboardProps {
   activeView: ActiveView;
@@ -152,6 +174,76 @@ interface InventoryDashboardProps {
   onRequestDeleteStocktake: (stocktake: StocktakeRecord) => void;
   onAddAuthorizedUser: (email: string, label?: string) => Promise<void>;
   onRequestDeleteAuthorizedUser: (authUser: AuthorizedUser) => void;
+  publicProducts: PublicProduct[];
+  publicOrders: PublicOrder[];
+  promoCodes: PromoCodeRecord[];
+  storefrontMeta: StorefrontMeta;
+  storefrontCatalogProducts?: Product[];
+  isStorefrontCatalogOwner?: boolean;
+  storefrontSourceEmail?: string;
+  onOpenPublicSite: () => void;
+  onSyncAllToStorefront: () => Promise<void>;
+  onSeedStarterStorefront: () => Promise<void>;
+  onSaveStorefrontMeta: (
+    next: Omit<StorefrontMeta, 'ownerId' | 'updatedAt'>
+  ) => Promise<void>;
+  onTogglePublicProductVisibility: (
+    product: Product,
+    nextVisible: boolean
+  ) => Promise<void>;
+  onBulkAdjustProductPrices: (
+    productIds: string[],
+    percentChange: number
+  ) => Promise<void>;
+  onInlineUpdateProduct: (
+    product: Product,
+    updates: { salePrice?: number; quantity?: number }
+  ) => Promise<void>;
+  onBulkUpdateVisibility: (
+    productIds: string[],
+    visible: boolean
+  ) => Promise<void>;
+  onBulkAdjustStock: (
+    productIds: string[],
+    delta: number
+  ) => Promise<void>;
+  onCloneProduct: (product: Product) => void;
+  onRenameCategory: (
+    categoryItem: CategoryItem | null,
+    oldName: string,
+    newName: string
+  ) => Promise<void>;
+  onUpdateCategorySubCategories: (
+    categoryItem: CategoryItem | null,
+    categoryName: string,
+    subCategories: string[]
+  ) => Promise<void>;
+  onSaveStorefrontCategoriesOrder: (
+    ordered: StorefrontCategoryConfig[]
+  ) => Promise<void>;
+  onSaveManagedBrands: (brands: string[]) => Promise<void>;
+  onSavePromoCode: (input: {
+    code: string;
+    label: string;
+    percent: number;
+    minSubtotal: number;
+    expiresAt?: string;
+    usageLimit?: number;
+    active: boolean;
+  }) => Promise<void>;
+  onTogglePromoCodeActive: (promo: PromoCodeRecord) => Promise<void>;
+  onDeletePromoCode: (codeId: string) => Promise<void>;
+  onSavePromoBanner: (banner: {
+    promoBannerEnabled: boolean;
+    promoBannerBadge: string;
+    promoBannerText: string;
+    promoBannerLink: string;
+  }) => Promise<void>;
+  onUpdatePublicOrderStatus: (
+    orderId: string,
+    status: PublicOrderStatus
+  ) => Promise<void>;
+  onRequestDeletePublicOrder: (order: PublicOrder) => void;
 }
 
 function getStockStatus(product: Product): {
@@ -284,28 +376,95 @@ export function InventoryDashboard({
   onRequestDeleteStocktake,
   onAddAuthorizedUser,
   onRequestDeleteAuthorizedUser,
+  publicProducts,
+  publicOrders,
+  promoCodes,
+  storefrontMeta,
+  storefrontCatalogProducts,
+  isStorefrontCatalogOwner,
+  storefrontSourceEmail,
+  onOpenPublicSite,
+  onSyncAllToStorefront,
+  onSeedStarterStorefront,
+  onSaveStorefrontMeta,
+  onTogglePublicProductVisibility,
+  onBulkAdjustProductPrices,
+  onInlineUpdateProduct,
+  onBulkUpdateVisibility,
+  onBulkAdjustStock,
+  onCloneProduct,
+  onRenameCategory,
+  onUpdateCategorySubCategories,
+  onSaveStorefrontCategoriesOrder,
+  onSaveManagedBrands,
+  onSavePromoCode,
+  onTogglePromoCodeActive,
+  onDeletePromoCode,
+  onSavePromoBanner,
+  onUpdatePublicOrderStatus,
+  onRequestDeletePublicOrder,
 }: InventoryDashboardProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('updated_desc');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [headerQuickSearch, setHeaderQuickSearch] = useState<string>('');
   const [searchField, setSearchField] = useState<'all' | 'name' | 'barcode'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-  const [warehouseOpen, setWarehouseOpen] = useState<boolean>(false);
+  const [warehouseOpen, setWarehouseOpen] = useState<boolean>(true);
   const [reportsOpen, setReportsOpen] = useState<boolean>(false);
   const [debtsOpen, setDebtsOpen] = useState<boolean>(false);
   const [debtDirection, setDebtDirection] = useState<DebtDirection>('receivable');
   const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
-  const [newCategoryInput, setNewCategoryInput] = useState<string>('');
-  const [addingCategory, setAddingCategory] = useState<boolean>(false);
+  const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [bulkPercentInput, setBulkPercentInput] = useState<string>('10');
+  const [bulkStockInput, setBulkStockInput] = useState<string>('10');
+  const [bulkBusy, setBulkBusy] = useState<boolean>(false);
+  const [bulkPanelOpen, setBulkPanelOpen] = useState<boolean>(false);
+  const [inlineEdit, setInlineEdit] = useState<{
+    productId: string;
+    field: 'salePrice' | 'quantity';
+    value: string;
+  } | null>(null);
+  const [inlineSaving, setInlineSaving] = useState<boolean>(false);
+  const [exportingXlsx, setExportingXlsx] = useState<boolean>(false);
+  const [storefrontSyncBusy, setStorefrontSyncBusy] = useState<boolean>(false);
   const [todayDateKey, setTodayDateKey] = useState<string>(() => getDateKey(new Date()));
 
   const shouldReduceMotion = useReducedMotion();
   const lastExternalSearchSeqRef = useRef<number>(externalSearch?.seq ?? 0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const headerSearchInputRef = useRef<HTMLInputElement | null>(null);
   const profileDropdownRef = useRef<HTMLDivElement | null>(null);
+  const notificationsDropdownRef = useRef<HTMLDivElement | null>(null);
 
-  // Update date key only when midnight rolls over (avoids re-rendering dashboard every second)
+  // Unified editable catalog: includes storefront catalog + own warehouse products without duplication
+  const catalogProducts = useMemo(() => {
+    if (!storefrontCatalogProducts || storefrontCatalogProducts.length === 0) {
+      return products;
+    }
+    const merged = new Map<string, Product>();
+    for (const item of storefrontCatalogProducts) {
+      merged.set(item.id, item);
+    }
+    for (const item of products) {
+      if (!merged.has(item.id)) {
+        merged.set(item.id, item);
+      }
+    }
+    return Array.from(merged.values());
+  }, [products, storefrontCatalogProducts]);
+
+  const publicVisibilityMap = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const pub of publicProducts) {
+      map.set(pub.productId || pub.id, pub.visible);
+    }
+    return map;
+  }, [publicProducts]);
+
+  // Update date key only when midnight rolls over
   useEffect(() => {
     const timer = window.setInterval(() => {
       const nextKey = getDateKey(new Date());
@@ -314,20 +473,65 @@ export function InventoryDashboard({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Close profile dropdown on outside click
+  // Close dropdowns on outside click
   useEffect(() => {
-    if (!profileMenuOpen) return;
+    if (!profileMenuOpen && !notificationsOpen) return;
     const handleOutside = (e: MouseEvent) => {
       if (
+        profileMenuOpen &&
         profileDropdownRef.current &&
         !profileDropdownRef.current.contains(e.target as Node)
       ) {
         setProfileMenuOpen(false);
       }
+      if (
+        notificationsOpen &&
+        notificationsDropdownRef.current &&
+        !notificationsDropdownRef.current.contains(e.target as Node)
+      ) {
+        setNotificationsOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
-  }, [profileMenuOpen]);
+  }, [profileMenuOpen, notificationsOpen]);
+
+  // Global '/' quick-search shortcut & 'Escape' to close popovers
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotificationsOpen(false);
+        setProfileMenuOpen(false);
+        setMobileMenuOpen(false);
+        setInlineEdit(null);
+        return;
+      }
+      if (e.key === '/' && !hasBlockingModal && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        e.preventDefault();
+        if (
+          activeView === 'inventory' ||
+          activeView === 'low_stock' ||
+          activeView === 'search'
+        ) {
+          searchInputRef.current?.focus();
+        } else {
+          headerSearchInputRef.current?.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeView, hasBlockingModal]);
 
   // Focus search input when switching to Məhsul Axtarışı
   useEffect(() => {
@@ -350,34 +554,35 @@ export function InventoryDashboard({
 
   const allCategoryNames = useMemo(() => {
     const set = new Set<string>([
+      ...(storefrontMeta.storefrontCategories || []).map((c) => c.name),
       ...DEFAULT_CATEGORIES,
       ...customCategories.map((c) => c.name),
-      ...products.map((p) => p.category),
+      ...catalogProducts.map((p) => p.category),
     ]);
     return Array.from(set);
-  }, [customCategories, products]);
+  }, [storefrontMeta.storefrontCategories, customCategories, catalogProducts]);
 
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const p of products) {
+    for (const p of catalogProducts) {
       counts.set(p.category, (counts.get(p.category) || 0) + 1);
     }
     return counts;
-  }, [products]);
+  }, [catalogProducts]);
 
   const productIconMap = useMemo(() => {
     const map = new Map<string, StationeryIconId>();
-    for (const p of products) {
+    for (const p of catalogProducts) {
       if (p.icon) {
         map.set(p.id, p.icon);
       }
     }
     return map;
-  }, [products]);
+  }, [catalogProducts]);
 
   const productCostMap = useMemo(() => {
     const map = new Map<string, number>();
-    for (const p of products) {
+    for (const p of catalogProducts) {
       if (
         typeof p.purchasePrice === 'number' &&
         !Number.isNaN(p.purchasePrice) &&
@@ -387,14 +592,14 @@ export function InventoryDashboard({
       }
     }
     return map;
-  }, [products]);
+  }, [catalogProducts]);
 
   const metrics = useMemo(() => {
     let totalUnits = 0;
     let totalValue = 0;
     let lowOrOutCount = 0;
 
-    for (const p of products) {
+    for (const p of catalogProducts) {
       totalUnits += p.quantity;
       totalValue += p.quantity * p.salePrice;
       const status = getStockStatus(p);
@@ -428,7 +633,7 @@ export function InventoryDashboard({
     }
 
     return {
-      skuCount: products.length,
+      skuCount: catalogProducts.length,
       totalUnits,
       totalValue,
       lowOrOutCount,
@@ -437,7 +642,22 @@ export function InventoryDashboard({
       todaySalesProfit: Math.round(todaySalesProfit * 100) / 100,
       todayHasCost,
     };
-  }, [products, productCostMap, sales, todayDateKey]);
+  }, [catalogProducts, productCostMap, sales, todayDateKey]);
+
+  const pendingOrders = useMemo(
+    () => publicOrders.filter((o) => o.status === 'new'),
+    [publicOrders]
+  );
+
+  const criticalStockProducts = useMemo(
+    () =>
+      catalogProducts
+        .filter((p) => p.quantity < 5)
+        .sort((a, b) => a.quantity - b.quantity),
+    [catalogProducts]
+  );
+
+  const totalAlertsCount = pendingOrders.length + criticalStockProducts.length;
 
   const latestSale = useMemo(() => {
     if (sales.length === 0) return null;
@@ -466,7 +686,7 @@ export function InventoryDashboard({
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
-    const result = products.filter((p) => {
+    const result = catalogProducts.filter((p) => {
       if (activeView === 'low_stock') {
         const status = getStockStatus(p);
         if (status.tone === 'ok') return false;
@@ -490,8 +710,8 @@ export function InventoryDashboard({
           if (!p.barcode.toLowerCase().includes(q)) return false;
         } else {
           const hay = `${p.name} ${p.barcode} ${p.brand || ''} ${p.category} ${
-            p.shelfLocation || ''
-          }`.toLowerCase();
+            p.subCategory || ''
+          } ${p.shelfLocation || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
       }
@@ -515,25 +735,140 @@ export function InventoryDashboard({
     });
 
     return result;
-  }, [products, activeView, selectedCategory, stockFilter, searchQuery, searchField, sortBy]);
+  }, [catalogProducts, activeView, selectedCategory, stockFilter, searchQuery, searchField, sortBy]);
 
-  const handleCategorySubmit = async (e: FormEvent) => {
+  const handleHeaderQuickSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = newCategoryInput.trim().slice(0, FIELD_LIMITS.CATEGORY_MAX);
-    if (!trimmed) return;
-    setAddingCategory(true);
+    setSearchField('all');
+    setSearchQuery(headerQuickSearch);
+    setSelectedCategory('all');
+    setStockFilter('all');
+    onChangeActiveView('inventory');
+  };
+
+  const toggleProductSelection = (productId: string) => {
+    setSelectedProductIds((prev) =>
+      prev.includes(productId)
+        ? prev.filter((id) => id !== productId)
+        : [...prev, productId]
+    );
+  };
+
+  const allFilteredSelected =
+    filteredProducts.length > 0 &&
+    filteredProducts.every((p) => selectedProductIds.includes(p.id));
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredProducts.map((p) => p.id));
+      setSelectedProductIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+    } else {
+      setSelectedProductIds(filteredProducts.map((p) => p.id));
+    }
+  };
+
+  const handleApplyBulkPriceAdjustment = async (sign: 1 | -1) => {
+    const parsed = Number(bulkPercentInput.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 95) return;
+    const targetIds =
+      selectedProductIds.length > 0
+        ? selectedProductIds
+        : filteredProducts.map((p) => p.id);
+    if (targetIds.length === 0) return;
+    setBulkBusy(true);
     try {
-      await onAddCategory(trimmed);
-      setNewCategoryInput('');
+      await onBulkAdjustProductPrices(targetIds, sign * parsed);
+      setSelectedProductIds([]);
+      setBulkPanelOpen(false);
     } finally {
-      setAddingCategory(false);
+      setBulkBusy(false);
+    }
+  };
+
+  const handleApplyBulkStockAdjustment = async () => {
+    const parsed = Number(bulkStockInput.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    const targetIds =
+      selectedProductIds.length > 0
+        ? selectedProductIds
+        : filteredProducts.map((p) => p.id);
+    if (targetIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await onBulkAdjustStock(targetIds, Math.round(parsed * 100) / 100);
+      setSelectedProductIds([]);
+      setBulkPanelOpen(false);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleApplyBulkVisibility = async (visible: boolean) => {
+    const targetIds =
+      selectedProductIds.length > 0
+        ? selectedProductIds
+        : filteredProducts.map((p) => p.id);
+    if (targetIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await onBulkUpdateVisibility(targetIds, visible);
+      setSelectedProductIds([]);
+      setBulkPanelOpen(false);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleCommitInlineEdit = async (product: Product) => {
+    if (!inlineEdit || inlineEdit.productId !== product.id || inlineSaving) return;
+    const parsed = Number(inlineEdit.value.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setInlineEdit(null);
+      return;
+    }
+    if (inlineEdit.field === 'salePrice' && parsed <= 0) {
+      setInlineEdit(null);
+      return;
+    }
+    const rounded = Math.round(parsed * 100) / 100;
+    const currentValue =
+      inlineEdit.field === 'salePrice' ? product.salePrice : product.quantity;
+    if (rounded === currentValue) {
+      setInlineEdit(null);
+      return;
+    }
+    setInlineSaving(true);
+    try {
+      await onInlineUpdateProduct(
+        product,
+        inlineEdit.field === 'salePrice'
+          ? { salePrice: rounded }
+          : { quantity: rounded }
+      );
+      setInlineEdit(null);
+    } finally {
+      setInlineSaving(false);
+    }
+  };
+
+  const handleExportXlsx = async () => {
+    const list =
+      selectedProductIds.length > 0
+        ? catalogProducts.filter((p) => selectedProductIds.includes(p.id))
+        : filteredProducts;
+    if (list.length === 0) return;
+    setExportingXlsx(true);
+    try {
+      await exportCatalogXlsx(list);
+    } finally {
+      setExportingXlsx(false);
     }
   };
 
   const handleNavSelect = (view: ActiveView, category = 'all') => {
     onChangeActiveView(view);
     setSelectedCategory(category);
-    if (view === 'inventory' || view === 'low_stock' || view === 'categories') {
+    if (view === 'inventory' || view === 'low_stock' || view === 'search') {
       setWarehouseOpen(true);
     }
     if (view === 'sales') {
@@ -545,48 +880,78 @@ export function InventoryDashboard({
     setMobileMenuOpen(false);
   };
 
+  const handleTriggerStorefrontSync = async () => {
+    if (storefrontSyncBusy) return;
+    setStorefrontSyncBusy(true);
+    try {
+      await onSyncAllToStorefront();
+    } catch (err) {
+      console.error('Storefront sync failed:', err);
+    } finally {
+      setStorefrontSyncBusy(false);
+    }
+  };
+
   const isWarehouseActive =
     activeView === 'inventory' ||
     activeView === 'low_stock' ||
-    activeView === 'categories';
+    activeView === 'search';
 
   const headerMeta = useMemo(() => {
     switch (activeView) {
       case 'pos':
         return {
-          title: 'Barkodla Satış',
+          title: 'Barkodla Satış (POS)',
           subtitle: 'Məhsulu barkodla oxudun və ya əl ilə əlavə edin',
           Icon: Barcode,
         };
       case 'home':
         return {
-          title: 'Ana Səhifə',
-          subtitle: 'Mağazanın ümumi anbar və satış icmalı',
+          title: 'İdarəetmə Paneli (Analitika)',
+          subtitle: 'Real vaxt satış dövriyyəsi, B2C/B2B göstəriciləri və stok xəbərdarlıqları',
           Icon: Home,
         };
       case 'search':
         return {
           title: 'Məhsul Axtarışı',
-          subtitle: 'Məhsul adı və ya barkod üzrə sürətli axtarış və stok idarəsi',
+          subtitle: 'Məhsul adı, SKU və ya barkod üzrə sürətli axtarış və redaktə',
           Icon: Search,
         };
       case 'inventory':
         return {
-          title: selectedCategory === 'all' ? 'Anbar — Bütün Məhsullar' : selectedCategory,
-          subtitle: 'Məhsul siyahısı, qiymətlər və real vaxt stok miqdarları',
+          title: selectedCategory === 'all' ? 'Məhsulların İdarə Edilməsi' : selectedCategory,
+          subtitle: 'Kataloq, qiymət, şəkil redaktəsi, kütləvi yeniləmə və stok nəzarəti',
           Icon: Package,
         };
       case 'low_stock':
         return {
-          title: 'Azalan və Bitən Stok',
-          subtitle: 'Təcili tədarük tələb edən məhsulların siyahısı',
+          title: 'Kritik və Bitən Stok',
+          subtitle: 'Anbarda 5 ədəddən az qalan və tədarük tələb edən məhsullar',
           Icon: AlertCircle,
+        };
+      case 'orders':
+        return {
+          title: 'Sifarişlərin İdarə Edilməsi',
+          subtitle: 'B2C pərakəndə və B2B korporativ sifarişlər, avtomatik stok və qaimə çapı',
+          Icon: ShoppingBag,
+        };
+      case 'customers':
+        return {
+          title: 'Müştəri Bazası (CRM)',
+          subtitle: 'Pərakəndə və Korporativ (VÖEN) müştəri tarixçəsi, dövriyyə və sürətli əlaqə',
+          Icon: Users,
         };
       case 'categories':
         return {
-          title: 'Kateqoriyalar',
-          subtitle: 'Dəftərxana bölmələrini yaradın və idarə edin',
-          Icon: FolderOpen,
+          title: 'Kateqoriya və Brend İdarəetməsi',
+          subtitle: 'Kateqoriya, alt-kateqoriya sıralaması və brend kataloqu',
+          Icon: FolderTree,
+        };
+      case 'campaigns':
+        return {
+          title: 'Kampaniyalar və Promo-kodlar',
+          subtitle: 'Canlı endirim kuponları və ana səhifə elan bannerinin idarəsi',
+          Icon: Megaphone,
         };
       case 'stocktake':
         return {
@@ -609,6 +974,12 @@ export function InventoryDashboard({
           subtitle: 'Müştəri borcları (alacaqlar) və şirkətlərə olan ödəniş öhdəlikləri',
           Icon: Wallet,
         };
+      case 'storefront':
+        return {
+          title: 'Mağaza Ayarları və Vitrin (/sayt)',
+          subtitle: 'Çatdırılma tarifləri, əlaqə məlumatları və sayt vitrini ayarları',
+          Icon: Globe,
+        };
       case 'users':
         return {
           title: 'İstifadəçilər',
@@ -617,8 +988,8 @@ export function InventoryDashboard({
         };
       case 'settings':
         return {
-          title: 'Parametrlər',
-          subtitle: 'Çek başlığı, Zyklen Z-604 printer və skaner tənzimləmələri',
+          title: 'Sistem və Çek Parametrləri',
+          subtitle: 'Çek başlığı, Zyklen Z-604 printer və PIN kilid tənzimləmələri',
           Icon: Settings,
         };
     }
@@ -632,7 +1003,7 @@ export function InventoryDashboard({
       <div className="px-5 pt-5 pb-4 border-b border-white/10 flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => handleNavSelect('pos')}
+          onClick={() => handleNavSelect('home')}
           className="flex items-center gap-3 text-left cursor-pointer"
         >
           <span className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center shrink-0">
@@ -660,6 +1031,10 @@ export function InventoryDashboard({
 
       {/* Main Navigation */}
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          E-Ticarət İdarəetmə
+        </div>
+
         <button
           type="button"
           onClick={() => handleNavSelect('home')}
@@ -670,8 +1045,177 @@ export function InventoryDashboard({
           }`}
         >
           <Home className="w-4 h-4 shrink-0" />
-          <span className="truncate">Ana Səhifə</span>
+          <span className="truncate">İdarəetmə Paneli</span>
         </button>
+
+        {/* Expandable Məhsullar və Stok Group */}
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setWarehouseOpen((prev) => !prev);
+              if (!isWarehouseActive) {
+                handleNavSelect('inventory', 'all');
+              }
+            }}
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+              isWarehouseActive
+                ? 'bg-[#1D72F3] text-white shadow-sm'
+                : 'text-slate-200 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <span className="flex items-center gap-3 truncate">
+              <Package className="w-4 h-4 shrink-0" />
+              <span className="truncate">Məhsullar və Stok</span>
+            </span>
+            {warehouseOpen ? (
+              <ChevronDown className="w-4 h-4 opacity-80 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 opacity-80 shrink-0" />
+            )}
+          </button>
+
+          {warehouseOpen ? (
+            <div className="mt-1 ml-4 pl-3 border-l border-white/15 space-y-1">
+              <button
+                type="button"
+                onClick={() => handleNavSelect('inventory', 'all')}
+                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  activeView === 'inventory' && selectedCategory === 'all'
+                    ? 'bg-white/15 text-white'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Bütün Məhsullar</span>
+                <span className="font-mono tabular-nums opacity-80">
+                  {catalogProducts.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavSelect('low_stock', 'all')}
+                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  activeView === 'low_stock'
+                    ? 'bg-white/15 text-white'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Azalan / Kritik Stok</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    metrics.lowOrOutCount > 0 ? 'text-amber-300 font-bold' : 'opacity-80'
+                  }`}
+                >
+                  {metrics.lowOrOutCount}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavSelect('search', 'all')}
+                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  activeView === 'search'
+                    ? 'bg-white/15 text-white'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Məhsul Axtarışı</span>
+                <Search className="w-3 h-3 opacity-70" />
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleNavSelect('orders')}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+            activeView === 'orders'
+              ? 'bg-[#1D72F3] text-white shadow-sm'
+              : 'text-slate-200 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            <span className="truncate">Sifarişlər (B2C/B2B)</span>
+          </span>
+          {pendingOrders.length > 0 ? (
+            <span className="font-mono tabular-nums text-xs px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 font-bold">
+              {pendingOrders.length}
+            </span>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavSelect('customers')}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+            activeView === 'customers'
+              ? 'bg-[#1D72F3] text-white shadow-sm'
+              : 'text-slate-200 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <Users className="w-4 h-4 shrink-0" />
+            <span className="truncate">Müştərilər (B2C/B2B)</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavSelect('categories')}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+            activeView === 'categories'
+              ? 'bg-[#1D72F3] text-white shadow-sm'
+              : 'text-slate-200 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <FolderTree className="w-4 h-4 shrink-0" />
+            <span className="truncate">Kateqoriya və Brend</span>
+          </span>
+          <span className="font-mono tabular-nums text-xs opacity-75">
+            {allCategoryNames.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavSelect('campaigns')}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+            activeView === 'campaigns'
+              ? 'bg-[#1D72F3] text-white shadow-sm'
+              : 'text-slate-200 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <Megaphone className="w-4 h-4 shrink-0" />
+            <span className="truncate">Kampaniyalar və Promo</span>
+          </span>
+          {promoCodes.filter((p) => p.active).length > 0 ? (
+            <span className="font-mono tabular-nums text-xs opacity-75">
+              {promoCodes.filter((p) => p.active).length}
+            </span>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavSelect('storefront')}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+            activeView === 'storefront'
+              ? 'bg-[#1D72F3] text-white shadow-sm'
+              : 'text-slate-200 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <Globe className="w-4 h-4 shrink-0" />
+            <span className="truncate">Mağaza Ayarları</span>
+          </span>
+        </button>
+
+        <div className="pt-3 px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          Kassa və Anbar (POS)
+        </div>
 
         <button
           type="button"
@@ -695,100 +1239,8 @@ export function InventoryDashboard({
           className="w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
         >
           <ShoppingCart className="w-4 h-4 shrink-0" />
-          <span className="truncate">Satış Et</span>
+          <span className="truncate">Sürətli Satış Et</span>
         </button>
-
-        <button
-          type="button"
-          onClick={() => handleNavSelect('search')}
-          className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
-            activeView === 'search'
-              ? 'bg-[#1D72F3] text-white shadow-sm'
-              : 'text-slate-200 hover:bg-white/10 hover:text-white'
-          }`}
-        >
-          <Search className="w-4 h-4 shrink-0" />
-          <span className="truncate">Məhsul Axtarışı</span>
-        </button>
-
-        {/* Expandable Anbar Group */}
-        <div>
-          <button
-            type="button"
-            onClick={() => {
-              setWarehouseOpen((prev) => !prev);
-              if (!isWarehouseActive) {
-                handleNavSelect('inventory', 'all');
-              }
-            }}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
-              isWarehouseActive
-                ? 'bg-[#1D72F3] text-white shadow-sm'
-                : 'text-slate-200 hover:bg-white/10 hover:text-white'
-            }`}
-          >
-            <span className="flex items-center gap-3 truncate">
-              <Package className="w-4 h-4 shrink-0" />
-              <span className="truncate">Anbar</span>
-            </span>
-            {warehouseOpen ? (
-              <ChevronDown className="w-4 h-4 opacity-80 shrink-0" />
-            ) : (
-              <ChevronRight className="w-4 h-4 opacity-80 shrink-0" />
-            )}
-          </button>
-
-          {warehouseOpen ? (
-            <div className="mt-1 ml-4 pl-3 border-l border-white/15 space-y-1">
-              <button
-                type="button"
-                onClick={() => handleNavSelect('inventory', 'all')}
-                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  activeView === 'inventory' && selectedCategory === 'all'
-                    ? 'bg-white/15 text-white'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <span className="truncate">Bütün Məhsullar</span>
-                <span className="font-mono tabular-nums opacity-80">
-                  {products.length}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNavSelect('low_stock', 'all')}
-                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  activeView === 'low_stock'
-                    ? 'bg-white/15 text-white'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <span className="truncate">Azalan Stok</span>
-                <span
-                  className={`font-mono tabular-nums ${
-                    metrics.lowOrOutCount > 0 ? 'text-amber-300' : 'opacity-80'
-                  }`}
-                >
-                  {metrics.lowOrOutCount}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNavSelect('categories', 'all')}
-                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  activeView === 'categories'
-                    ? 'bg-white/15 text-white'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <span className="truncate">Kateqoriyalar</span>
-                <span className="font-mono tabular-nums opacity-80">
-                  {allCategoryNames.length}
-                </span>
-              </button>
-            </div>
-          ) : null}
-        </div>
 
         <button
           type="button"
@@ -801,7 +1253,7 @@ export function InventoryDashboard({
         >
           <span className="flex items-center gap-3 truncate">
             <ClipboardCheck className="w-4 h-4 shrink-0" />
-            <span className="truncate">Sayım</span>
+            <span className="truncate">Anbar Sayımı</span>
           </span>
           {stocktakes.length > 0 ? (
             <span className="font-mono tabular-nums text-xs opacity-75">
@@ -826,7 +1278,7 @@ export function InventoryDashboard({
           >
             <span className="flex items-center gap-3 truncate">
               <BarChart3 className="w-4 h-4 shrink-0" />
-              <span className="truncate">Hesabatlar</span>
+              <span className="truncate">Günlük Satışlar</span>
             </span>
             {reportsOpen ? (
               <ChevronDown className="w-4 h-4 opacity-80 shrink-0" />
@@ -846,7 +1298,7 @@ export function InventoryDashboard({
                     : 'text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
-                <span className="truncate">Günlük Satışlar</span>
+                <span className="truncate">Satış Jurnalı</span>
                 <span className="font-mono tabular-nums opacity-80">
                   {sales.length}
                 </span>
@@ -952,7 +1404,7 @@ export function InventoryDashboard({
           }`}
         >
           <Settings className="w-4 h-4 shrink-0" />
-          <span className="truncate">Parametrlər</span>
+          <span className="truncate">Çek və Sistem Ayarları</span>
         </button>
 
         <button
@@ -965,9 +1417,9 @@ export function InventoryDashboard({
         </button>
       </nav>
 
-      {/* Bottom Slogan matching mockup */}
-      <div className="px-5 py-5 border-t border-white/10 text-center">
-        <p className="italic text-slate-300/90 text-sm leading-snug tracking-wide">
+      {/* Bottom Slogan */}
+      <div className="px-5 py-4 border-t border-white/10 text-center">
+        <p className="italic text-slate-300/90 text-xs leading-snug tracking-wide">
           Uğurlu biznes
           <br />
           üçün doğru sistem!
@@ -1034,8 +1486,159 @@ export function InventoryDashboard({
             </div>
           </div>
 
-          {/* Right: Install PWA, Lock Screen, Live Date, Live Clock, User Profile Dropdown */}
-          <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+          {/* Right: Global Search, Notifications, Theme, Storefront link, Lock Screen, Clock, Profile */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <form
+              onSubmit={handleHeaderQuickSearchSubmit}
+              className="hidden md:flex items-center relative w-44 lg:w-56"
+            >
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                ref={headerSearchInputRef}
+                type="text"
+                value={headerQuickSearch}
+                onChange={(e) => setHeaderQuickSearch(e.target.value)}
+                placeholder="Məhsul / SKU axtar..."
+                className="w-full pl-8 pr-7 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1976F3]"
+              />
+              {!headerQuickSearch ? (
+                <kbd className="hidden lg:inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-mono text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded absolute right-2 pointer-events-none">
+                  /
+                </kbd>
+              ) : null}
+            </form>
+
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Gündüz rejimi' : 'Gecə rejimi'}
+              title={theme === 'dark' ? 'Gündüz rejiminə keç' : 'Gecə rejiminə keç'}
+              className="inline-flex items-center justify-center p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-[#1976F3]" />
+              )}
+            </button>
+
+            {/* Live Notifications Bell Popover */}
+            <div className="relative" ref={notificationsDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setNotificationsOpen((prev) => !prev)}
+                aria-label="Bildirişlər"
+                title="Yeni sifariş və kritik stok bildirişləri"
+                className="relative inline-flex items-center justify-center p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {totalAlertsCount > 0 ? (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                    {totalAlertsCount > 99 ? '99+' : totalAlertsCount}
+                  </span>
+                ) : null}
+              </button>
+
+              {notificationsOpen ? (
+                <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-40 overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      Bildirişlər ({totalAlertsCount})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNotificationsOpen(false)}
+                      className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                    {pendingOrders.length === 0 && criticalStockProducts.length === 0 ? (
+                      <div className="p-5 text-center text-xs text-slate-500 dark:text-slate-400">
+                        Yeni bildiriş yoxdur. Bütün sifarişlər və stok nəzarətdədir.
+                      </div>
+                    ) : (
+                      <>
+                        {pendingOrders.slice(0, 5).map((ord) => (
+                          <button
+                            key={ord.id}
+                            type="button"
+                            onClick={() => {
+                              setNotificationsOpen(false);
+                              handleNavSelect('orders');
+                            }}
+                            className="w-full px-4 py-2.5 text-left hover:bg-blue-50/50 dark:hover:bg-slate-800/60 flex items-start justify-between gap-2 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                Yeni Sifariş · {ord.orderNumber}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {ord.companyName || ord.customerName} · {ord.itemCount} ədəd
+                              </div>
+                            </div>
+                            <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                              {ord.totalAmount.toFixed(2)} ₼
+                            </span>
+                          </button>
+                        ))}
+                        {criticalStockProducts.slice(0, 5).map((prod) => (
+                          <button
+                            key={prod.id}
+                            type="button"
+                            onClick={() => {
+                              setNotificationsOpen(false);
+                              handleNavSelect('low_stock');
+                            }}
+                            className="w-full px-4 py-2.5 text-left hover:bg-amber-50/50 dark:hover:bg-slate-800/60 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-amber-800 dark:text-amber-300 truncate">
+                                Kritik stok: {prod.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {prod.category}
+                              </div>
+                            </div>
+                            <span className="text-xs font-mono font-bold text-rose-600 dark:text-rose-400 shrink-0">
+                              {prod.quantity} {prod.unit}
+                            </span>
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleTriggerStorefrontSync()}
+              disabled={storefrontSyncBusy}
+              title="Anbar məhsullarını onlayn saytla sinxronlaşdır"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-60 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${storefrontSyncBusy ? 'animate-spin' : ''}`}
+              />
+              <span className="hidden md:inline">
+                {storefrontSyncBusy ? 'Sinxronlaşır...' : 'Sayta sinxronlaşdır'}
+              </span>
+              <span className="md:hidden">Sinxron</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenPublicSite}
+              title="Müştəri vitrinini aç (/sayt)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold text-blue-700 dark:text-blue-300 transition-colors cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">/sayt</span>
+            </button>
+
             <PWAInstallButton />
 
             <button
@@ -1142,7 +1745,7 @@ export function InventoryDashboard({
         </header>
 
         {/* Workspace Main Body */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-7 py-5 max-w-[1440px] w-full mx-auto space-y-5">
+        <main className="flex-1 px-4 sm:px-6 lg:px-7 py-5 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto space-y-5">
           {activeView === 'pos' ? (
             <PosWorkspace
               products={products}
@@ -1217,209 +1820,99 @@ export function InventoryDashboard({
               onFetchStocktakeItems={onFetchStocktakeItems}
               onRequestDeleteStocktake={onRequestDeleteStocktake}
             />
+          ) : activeView === 'orders' ? (
+            <StorefrontManagerModule
+              key="orders-module"
+              initialTab="orders"
+              canEditCatalog
+              products={catalogProducts}
+              publicProducts={publicProducts}
+              publicOrders={publicOrders}
+              sales={sales}
+              storefrontMeta={storefrontMeta}
+              storeTaxId={receiptSettings.taxId}
+              isStorefrontCatalogOwner={isStorefrontCatalogOwner}
+              storefrontSourceEmail={storefrontSourceEmail}
+              onOpenPublicSite={onOpenPublicSite}
+              onSyncAllToStorefront={onSyncAllToStorefront}
+              onSeedStarterStorefront={onSeedStarterStorefront}
+              onOpenNewProduct={onOpenNewProduct}
+              onOpenEditProduct={onOpenEditProduct}
+              onRequestDeleteProduct={onRequestDeleteProduct}
+              onSaveStorefrontMeta={onSaveStorefrontMeta}
+              onTogglePublicProductVisibility={onTogglePublicProductVisibility}
+              onUpdatePublicOrderStatus={onUpdatePublicOrderStatus}
+              onRequestDeletePublicOrder={onRequestDeletePublicOrder}
+            />
+          ) : activeView === 'storefront' ? (
+            <StorefrontManagerModule
+              key="storefront-settings-module"
+              initialTab="settings"
+              canEditCatalog
+              products={catalogProducts}
+              publicProducts={publicProducts}
+              publicOrders={publicOrders}
+              sales={sales}
+              storefrontMeta={storefrontMeta}
+              storeTaxId={receiptSettings.taxId}
+              isStorefrontCatalogOwner={isStorefrontCatalogOwner}
+              storefrontSourceEmail={storefrontSourceEmail}
+              onOpenPublicSite={onOpenPublicSite}
+              onSyncAllToStorefront={onSyncAllToStorefront}
+              onSeedStarterStorefront={onSeedStarterStorefront}
+              onOpenNewProduct={onOpenNewProduct}
+              onOpenEditProduct={onOpenEditProduct}
+              onRequestDeleteProduct={onRequestDeleteProduct}
+              onSaveStorefrontMeta={onSaveStorefrontMeta}
+              onTogglePublicProductVisibility={onTogglePublicProductVisibility}
+              onUpdatePublicOrderStatus={onUpdatePublicOrderStatus}
+              onRequestDeletePublicOrder={onRequestDeletePublicOrder}
+            />
           ) : activeView === 'categories' ? (
-            <section className="space-y-6">
-              <div className="bg-white dark:bg-[#131C31] border border-slate-200/90 dark:border-slate-800 rounded-xl p-5 shadow-xs">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">
-                  Yeni kateqoriya əlavə et
-                </h2>
-                <form onSubmit={handleCategorySubmit} className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={newCategoryInput}
-                    maxLength={FIELD_LIMITS.CATEGORY_MAX}
-                    onChange={(e) => setNewCategoryInput(e.target.value)}
-                    placeholder="Məs: Rəsm Ləvazımatları"
-                    className="flex-1 px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#1976F3]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={addingCategory || !newCategoryInput.trim()}
-                    className="px-5 py-2.5 text-xs font-semibold text-white bg-[#1976F3] hover:bg-[#1565D8] disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
-                  >
-                    {addingCategory ? 'Əlavə edilir...' : 'Əlavə et'}
-                  </button>
-                </form>
-              </div>
-
-              <div className="bg-white dark:bg-[#131C31] border border-slate-200/90 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
-                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Mövcud kateqoriyalar
-                  </h2>
-                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    {allCategoryNames.length} ədəd
-                  </span>
-                </div>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {allCategoryNames.map((name) => {
-                    const customDoc = customCategories.find((c) => c.name === name);
-                    const count = categoryCounts.get(name) || 0;
-                    return (
-                      <div
-                        key={name}
-                        className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                            {name}
-                          </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            <span className="font-mono tabular-nums">{count}</span> məhsul
-                            <span className="mx-1.5" aria-hidden="true">
-                              ·
-                            </span>
-                            <span>{customDoc ? 'Xüsusi kateqoriya' : 'Standart kateqoriya'}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleNavSelect('inventory', name)}
-                            className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
-                          >
-                            Məhsullara bax
-                          </button>
-                          {customDoc ? (
-                            <button
-                              type="button"
-                              onClick={() => onDeleteCategory(customDoc)}
-                              className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg cursor-pointer"
-                              aria-label={`${name} kateqoriyasını sil`}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </section>
+            <CategoriesBrandsModule
+              categories={customCategories}
+              products={catalogProducts}
+              storefrontMeta={storefrontMeta}
+              onAddCategory={onAddCategory}
+              onRenameCategory={onRenameCategory}
+              onDeleteCategory={async (categoryId) => {
+                const found = customCategories.find((c) => c.id === categoryId);
+                if (found) onDeleteCategory(found);
+              }}
+              onUpdateCategorySubCategories={onUpdateCategorySubCategories}
+              onSaveStorefrontCategoriesOrder={onSaveStorefrontCategoriesOrder}
+              onSaveManagedBrands={onSaveManagedBrands}
+            />
+          ) : activeView === 'campaigns' ? (
+            <CampaignsModule
+              promoCodes={promoCodes}
+              storefrontMeta={storefrontMeta}
+              categories={allCategoryNames}
+              onSavePromoCode={onSavePromoCode}
+              onTogglePromoCodeActive={onTogglePromoCodeActive}
+              onDeletePromoCode={onDeletePromoCode}
+              onSavePromoBanner={onSavePromoBanner}
+            />
+          ) : activeView === 'customers' ? (
+            <CustomersModule
+              publicOrders={publicOrders}
+              debts={debts}
+              onNavigateOrders={() => handleNavSelect('orders')}
+            />
           ) : activeView === 'home' ? (
             <>
-              {/* Quick Actions Banner */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleNavSelect('pos')}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#1976F3] hover:bg-[#1565D8] rounded-xl shadow-xs cursor-pointer"
-                  >
-                    <Barcode className="w-4 h-4" />
-                    <span>Barkodla Satışa Keç</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenNewProduct}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#05A660] hover:bg-[#048C50] rounded-xl shadow-xs cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Yeni məhsul</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleNavSelect('inventory', 'all')}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
-                  >
-                    <Package className="w-4 h-4" />
-                    <span>Anbar siyahısı</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleNavSelect('stocktake')}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
-                  >
-                    <ClipboardCheck className="w-4 h-4" />
-                    <span>Anbar Sayımı</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleNavSelect('debts')}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
-                  >
-                    <Wallet className="w-4 h-4" />
-                    <span>Borc Dəftəri</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* 5-Column Flat KPI Strip */}
-              <section
-                aria-label="Anbar göstəriciləri"
-                className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-800 rounded-xl divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800 overflow-hidden shadow-xs"
-              >
-                <div className="p-4 sm:p-5">
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Ümumi məhsul çeşidi
-                  </div>
-                  <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1">
-                    {metrics.skuCount}
-                  </div>
-                </div>
-                <div className="p-4 sm:p-5">
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Anbardakı cəmi say
-                  </div>
-                  <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1">
-                    {metrics.totalUnits}
-                  </div>
-                </div>
-                <div className="p-4 sm:p-5 bg-blue-50/40 dark:bg-blue-950/30">
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Ümumi anbar dəyəri
-                  </div>
-                  <div className="text-2xl font-bold text-[#1976F3] dark:text-blue-400 font-mono tabular-nums mt-1">
-                    {formatPrice(metrics.totalValue)}
-                  </div>
-                </div>
-                <div className="p-4 sm:p-5 bg-emerald-50/45 dark:bg-emerald-950/25">
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Bugünkü satış
-                  </div>
-                  <div className="text-2xl font-bold text-[#05A660] dark:text-emerald-400 font-mono tabular-nums mt-1">
-                    {formatPrice(metrics.todaySalesRevenue)}
-                  </div>
-                  {metrics.todayHasCost ? (
-                    <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400 mt-1">
-                      Maya: {metrics.todaySalesCost.toFixed(2)} · Xalis:{' '}
-                      <span
-                        className={
-                          metrics.todaySalesProfit < 0
-                            ? 'text-red-700 dark:text-red-400 font-semibold'
-                            : 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                        }
-                      >
-                        {metrics.todaySalesProfit.toFixed(2)} AZN
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
-                <div
-                  className={`p-4 sm:p-5 col-span-2 md:col-span-1 ${
-                    metrics.lowOrOutCount > 0
-                      ? 'bg-amber-50/60 dark:bg-amber-950/30'
-                      : 'bg-slate-50/60 dark:bg-slate-900/40'
-                  }`}
-                >
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Azalan / Bitən çeşid
-                  </div>
-                  <div
-                    className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
-                      metrics.lowOrOutCount > 0
-                        ? 'text-amber-700 dark:text-amber-400'
-                        : 'text-[#05A660] dark:text-emerald-400'
-                    }`}
-                  >
-                    {metrics.lowOrOutCount}
-                  </div>
-                </div>
-              </section>
+              <AdminAnalyticsView
+                products={catalogProducts}
+                sales={sales}
+                publicOrders={publicOrders}
+                onNavigate={(view) => handleNavSelect(view)}
+                onAddProduct={onOpenNewProduct}
+                onEditProduct={onOpenEditProduct}
+                onSyncStorefront={handleTriggerStorefrontSync}
+              />
 
               <CategoryValueChart
-                products={products}
+                products={catalogProducts}
                 loading={loading}
                 selectedCategory={selectedCategory}
                 onSelectCategory={(cat) => {
@@ -1461,7 +1954,7 @@ export function InventoryDashboard({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131C31] border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
                   >
                     <Camera className="w-4 h-4 text-[#1976F3] dark:text-blue-400" />
-                    <span>Kamera ilə barkod oxu</span>
+                    <span>Kamera ilə barkod</span>
                   </button>
                   <button
                     type="button"
@@ -1470,6 +1963,58 @@ export function InventoryDashboard({
                   >
                     <ImagePlus className="w-4 h-4 text-[#1976F3] dark:text-blue-400" />
                     <span>Qalereyadan oxu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBulkPanelOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer ${
+                      bulkPanelOpen || selectedProductIds.length > 0
+                        ? 'bg-blue-50 dark:bg-blue-950/60 border-[#1976F3] text-[#1976F3] dark:text-blue-300'
+                        : 'bg-white dark:bg-[#131C31] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Percent className="w-4 h-4" />
+                    <span>
+                      Kütləvi əməliyyat
+                      {selectedProductIds.length > 0 ? ` (${selectedProductIds.length})` : ''}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const list =
+                        selectedProductIds.length > 0
+                          ? catalogProducts.filter((p) => selectedProductIds.includes(p.id))
+                          : filteredProducts;
+                      exportCatalogCsv(list);
+                    }}
+                    disabled={filteredProducts.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131C31] border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 rounded-lg cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-slate-500" />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportXlsx}
+                    disabled={filteredProducts.length === 0 || exportingXlsx}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-40 rounded-lg cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>{exportingXlsx ? 'Hazırlanır...' : 'Excel (.xlsx)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleTriggerStorefrontSync()}
+                    disabled={storefrontSyncBusy}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg shadow-xs cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${storefrontSyncBusy ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {storefrontSyncBusy ? 'Sinxronlaşır...' : 'Sayta sinxronlaşdır'}
+                    </span>
                   </button>
                 </div>
 
@@ -1487,6 +2032,118 @@ export function InventoryDashboard({
                   ))}
                 </select>
               </div>
+
+              {bulkPanelOpen ? (
+                <section className="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 rounded-xl p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        Kütləvi Əməliyyatlar (Qiymət, Stok və Sayt Görünürlüyü)
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                        {selectedProductIds.length > 0
+                          ? `Seçilmiş ${selectedProductIds.length} məhsula tətbiq olunacaq.`
+                          : `Cədvəldə görünən bütün ${filteredProducts.length} məhsula tətbiq olunacaq.`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkPanelOpen(false);
+                        setSelectedProductIds([]);
+                      }}
+                      className="p-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                      aria-label="Bağla"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {/* Price % */}
+                    <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900/80 border border-blue-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Qiymət:
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={95}
+                        step="0.5"
+                        value={bulkPercentInput}
+                        onChange={(e) => setBulkPercentInput(e.target.value)}
+                        className="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs font-mono font-bold text-center"
+                      />
+                      <span className="text-xs font-bold text-slate-500">%</span>
+                      <button
+                        type="button"
+                        disabled={bulkBusy || filteredProducts.length === 0}
+                        onClick={() => handleApplyBulkPriceAdjustment(1)}
+                        className="px-2.5 py-1 text-xs font-semibold text-white bg-[#1976F3] hover:bg-[#1565D8] disabled:opacity-40 rounded cursor-pointer"
+                      >
+                        + Artır
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bulkBusy || filteredProducts.length === 0}
+                        onClick={() => handleApplyBulkPriceAdjustment(-1)}
+                        className="px-2.5 py-1 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-40 rounded cursor-pointer"
+                      >
+                        - Endir
+                      </button>
+                    </div>
+
+                    {/* Stock +X */}
+                    <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900/80 border border-blue-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Anbar stoku:
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        step="1"
+                        value={bulkStockInput}
+                        onChange={(e) => setBulkStockInput(e.target.value)}
+                        className="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs font-mono font-bold text-center"
+                      />
+                      <button
+                        type="button"
+                        disabled={bulkBusy || filteredProducts.length === 0}
+                        onClick={handleApplyBulkStockAdjustment}
+                        className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 rounded cursor-pointer"
+                      >
+                        + Stoku artır
+                      </button>
+                    </div>
+
+                    {/* Storefront Visibility */}
+                    <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900/80 border border-blue-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Vitrin:
+                      </span>
+                      <button
+                        type="button"
+                        disabled={bulkBusy || filteredProducts.length === 0}
+                        onClick={() => handleApplyBulkVisibility(true)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 disabled:opacity-40 rounded border border-emerald-200 dark:border-emerald-800 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Aktiv et</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bulkBusy || filteredProducts.length === 0}
+                        onClick={() => handleApplyBulkVisibility(false)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 disabled:opacity-40 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Gizlət</span>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              ) : null}
 
               {/* Search & Filter Panel */}
               <section
@@ -1600,7 +2257,7 @@ export function InventoryDashboard({
                   </div>
 
                   <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap">
-                    Nəticə: {filteredProducts.length} / {products.length} məhsul
+                    Nəticə: {filteredProducts.length} / {catalogProducts.length} məhsul
                   </div>
                 </div>
               </section>
@@ -1624,18 +2281,18 @@ export function InventoryDashboard({
                   <Barcode className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
                   <div className="space-y-1">
                     <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      {products.length === 0
+                      {catalogProducts.length === 0
                         ? 'Hələ heç bir məhsul əlavə edilməyib'
                         : 'Axtarışa uyğun məhsul tapılmadı'}
                     </h2>
                     <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                      {products.length === 0
+                      {catalogProducts.length === 0
                         ? 'Mağazanızdakı ofis ləvazımatlarının barkodunu skan edərək ilk məhsulu əlavə edin.'
                         : 'Axtarış sözünü dəyişin və ya filtrləri sıfırlayın.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                    {products.length === 0 ? (
+                    {catalogProducts.length === 0 ? (
                       <button
                         type="button"
                         onClick={onOpenNewProduct}
@@ -1668,12 +2325,21 @@ export function InventoryDashboard({
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 dark:border-slate-800 bg-[#F3F6FA] dark:bg-slate-900/70 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                            <th className="py-3 px-4">Məhsul</th>
-                            <th className="py-3 px-4">Barkod</th>
-                            <th className="py-3 px-4">Kateqoriya</th>
-                            <th className="py-3 px-4">Stok</th>
-                            <th className="py-3 px-4 text-right">Satış qiyməti</th>
-                            <th className="py-3 px-4">Vəziyyət</th>
+                            <th className="py-3 pl-4 pr-2 w-9">
+                              <input
+                                type="checkbox"
+                                checked={allFilteredSelected}
+                                onChange={toggleSelectAllFiltered}
+                                aria-label="Hamısını seç"
+                                className="w-4 h-4 rounded border-slate-300 text-[#1976F3] cursor-pointer"
+                              />
+                            </th>
+                            <th className="py-3 px-3">Məhsul</th>
+                            <th className="py-3 px-3">SKU / Barkod</th>
+                            <th className="py-3 px-3">Kateqoriya</th>
+                            <th className="py-3 px-3">Stok</th>
+                            <th className="py-3 px-3 text-right">Pərakəndə / Topdan</th>
+                            <th className="py-3 px-3">Vitrin (/sayt)</th>
                             <th className="py-3 px-4 text-right">Əməliyyat</th>
                           </tr>
                         </thead>
@@ -1681,20 +2347,23 @@ export function InventoryDashboard({
                           <AnimatePresence initial>
                             {filteredProducts.map((product, index) => {
                               const status = getStockStatus(product);
+                              const isVisible =
+                                publicVisibilityMap.get(product.id) ?? true;
+                              const isSelected = selectedProductIds.includes(product.id);
                               const staggerDelay = shouldReduceMotion
                                 ? 0
-                                : Math.min(index * 0.03, 0.36);
+                                : Math.min(index * 0.02, 0.25);
                               return (
                                 <motion.tr
                                   key={product.id}
                                   initial={
-                                    shouldReduceMotion ? false : { opacity: 0, y: 10 }
+                                    shouldReduceMotion ? false : { opacity: 0, y: 8 }
                                   }
                                   animate={{
                                     opacity: 1,
                                     y: 0,
                                     transition: {
-                                      duration: shouldReduceMotion ? 0 : 0.24,
+                                      duration: shouldReduceMotion ? 0 : 0.2,
                                       delay: staggerDelay,
                                       ease: [0.22, 1, 0.36, 1],
                                     },
@@ -1705,19 +2374,33 @@ export function InventoryDashboard({
                                       : {
                                           opacity: 0,
                                           x: -16,
-                                          transition: { duration: 0.18, ease: 'easeIn' },
+                                          transition: { duration: 0.16, ease: 'easeIn' },
                                         }
                                   }
-                                  className="hover:bg-blue-50/45 dark:hover:bg-slate-800/60 hover:shadow-md hover:shadow-slate-900/5 dark:hover:shadow-black/30 transition-[background-color,box-shadow] duration-200 ease-out"
+                                  className={`hover:bg-blue-50/45 dark:hover:bg-slate-800/60 transition-colors ${
+                                    isSelected ? 'bg-blue-50/60 dark:bg-blue-950/30' : ''
+                                  }`}
                                 >
-                                  <td className="py-3 px-4 max-w-[280px]">
+                                  <td className="py-3 pl-4 pr-2">
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      onChange={() => toggleProductSelection(product.id)}
+                                      aria-label={`${product.name} seç`}
+                                      className="w-4 h-4 rounded border-slate-300 text-[#1976F3] cursor-pointer"
+                                    />
+                                  </td>
+
+                                  <td className="py-3 px-3 max-w-[270px]">
                                     <div className="flex items-center gap-3 min-w-0">
                                       <ProductThumb
                                         name={product.name}
                                         category={product.category}
                                         icon={product.icon}
-                                        sizeClassName="w-10 h-10"
-                                        imgClassName="w-8 h-8"
+                                        imageUrl={product.imageUrl}
+                                        imageDataUrl={product.imageDataUrl}
+                                        sizeClassName="w-11 h-11"
+                                        imgClassName="w-9 h-9"
                                       />
                                       <div className="min-w-0">
                                         <button
@@ -1736,7 +2419,7 @@ export function InventoryDashboard({
                                     </div>
                                   </td>
 
-                                  <td className="py-3 px-4">
+                                  <td className="py-3 px-3">
                                     <div className="font-mono tabular-nums text-xs font-medium text-slate-800 dark:text-slate-200">
                                       {product.barcode}
                                     </div>
@@ -1745,68 +2428,222 @@ export function InventoryDashboard({
                                     </div>
                                   </td>
 
-                                  <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                                    {product.category}
+                                  <td className="py-3 px-3 text-xs text-slate-600 dark:text-slate-300">
+                                    <div className="font-medium truncate max-w-[150px]">
+                                      {product.category}
+                                    </div>
+                                    {product.subCategory ? (
+                                      <div className="text-[11px] text-slate-400 truncate max-w-[150px]">
+                                        {product.subCategory}
+                                      </div>
+                                    ) : null}
                                   </td>
 
-                                  <td className="py-3 px-4">
-                                    <div className="inline-flex items-center gap-1.5">
-                                      <div className="inline-flex items-center border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900">
+                                  <td className="py-3 px-3">
+                                    {inlineEdit?.productId === product.id &&
+                                    inlineEdit.field === 'quantity' ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          step="1"
+                                          autoFocus
+                                          value={inlineEdit.value}
+                                          onChange={(e) =>
+                                            setInlineEdit({
+                                              ...inlineEdit,
+                                              value: e.target.value,
+                                            })
+                                          }
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              void handleCommitInlineEdit(product);
+                                            } else if (e.key === 'Escape') {
+                                              setInlineEdit(null);
+                                            }
+                                          }}
+                                          className="w-16 px-2 py-1 bg-white dark:bg-slate-900 border border-[#1976F3] rounded text-xs font-mono font-bold text-slate-900 dark:text-white text-center focus:outline-none"
+                                        />
                                         <button
                                           type="button"
-                                          onClick={() => onQuickAdjustQuantity(product, -1)}
-                                          disabled={product.quantity <= 0}
-                                          className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-                                          aria-label="Stoku 1 azalt"
+                                          disabled={inlineSaving}
+                                          onClick={() => void handleCommitInlineEdit(product)}
+                                          className="p-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                                          aria-label="Yadda saxla"
                                         >
-                                          <Minus className="w-3.5 h-3.5" />
+                                          <Check className="w-3.5 h-3.5" />
                                         </button>
-                                        <span className="px-2.5 py-1 font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 min-w-[2.5rem] text-center">
-                                          {product.quantity}
-                                        </span>
                                         <button
                                           type="button"
-                                          onClick={() => onQuickAdjustQuantity(product, 1)}
-                                          className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                          aria-label="Stoku 1 artır"
+                                          onClick={() => setInlineEdit(null)}
+                                          className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                                          aria-label="Ləğv et"
                                         >
-                                          <Plus className="w-3.5 h-3.5" />
+                                          <X className="w-3.5 h-3.5" />
                                         </button>
                                       </div>
-                                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                                        {product.unit}
-                                      </span>
-                                    </div>
-                                  </td>
-
-                                  <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                                    {formatPrice(product.salePrice)}
-                                  </td>
-
-                                  <td className="py-3 px-4 whitespace-nowrap">
-                                    {status.tone === 'ok' ? (
-                                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#05A660] dark:text-emerald-400">
-                                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                        <span>{status.label}</span>
-                                      </span>
-                                    ) : status.tone === 'low' ? (
-                                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
-                                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                        <span>{status.label}</span>
-                                      </span>
                                     ) : (
-                                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400">
-                                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                        <span>{status.label}</span>
-                                      </span>
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <div className="inline-flex items-center border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900">
+                                          <button
+                                            type="button"
+                                            onClick={() => onQuickAdjustQuantity(product, -1)}
+                                            disabled={product.quantity <= 0}
+                                            className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                                            aria-label="Stoku 1 azalt"
+                                          >
+                                            <Minus className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            title="Klikləyib stoku birbaşa yazın"
+                                            onClick={() =>
+                                              setInlineEdit({
+                                                productId: product.id,
+                                                field: 'quantity',
+                                                value: String(product.quantity),
+                                              })
+                                            }
+                                            className="px-2.5 py-1 font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1976F3] dark:hover:text-blue-400 min-w-[2.5rem] text-center cursor-pointer"
+                                          >
+                                            {product.quantity}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => onQuickAdjustQuantity(product, 1)}
+                                            className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                            aria-label="Stoku 1 artır"
+                                          >
+                                            <Plus className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                        <span
+                                          className={`text-[11px] font-medium ${
+                                            status.tone === 'out'
+                                              ? 'text-red-600 dark:text-red-400'
+                                              : status.tone === 'low'
+                                              ? 'text-amber-700 dark:text-amber-400'
+                                              : 'text-slate-500 dark:text-slate-400'
+                                          }`}
+                                        >
+                                          {product.unit}
+                                        </span>
+                                      </div>
                                     )}
+                                  </td>
+
+                                  <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                    {inlineEdit?.productId === product.id &&
+                                    inlineEdit.field === 'salePrice' ? (
+                                      <div className="inline-flex items-center justify-end gap-1">
+                                        <input
+                                          type="number"
+                                          min={0.01}
+                                          step="0.01"
+                                          autoFocus
+                                          value={inlineEdit.value}
+                                          onChange={(e) =>
+                                            setInlineEdit({
+                                              ...inlineEdit,
+                                              value: e.target.value,
+                                            })
+                                          }
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              void handleCommitInlineEdit(product);
+                                            } else if (e.key === 'Escape') {
+                                              setInlineEdit(null);
+                                            }
+                                          }}
+                                          className="w-20 px-2 py-1 bg-white dark:bg-slate-900 border border-[#1976F3] rounded text-xs font-mono font-bold text-slate-900 dark:text-white text-right focus:outline-none"
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={inlineSaving}
+                                          onClick={() => void handleCommitInlineEdit(product)}
+                                          className="p-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                                          aria-label="Qiyməti yadda saxla"
+                                        >
+                                          <Check className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setInlineEdit(null)}
+                                          className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                                          aria-label="Ləğv et"
+                                        >
+                                          <X className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          title="Klikləyib qiyməti sürətli dəyişin"
+                                          onClick={() =>
+                                            setInlineEdit({
+                                              productId: product.id,
+                                              field: 'salePrice',
+                                              value: product.salePrice.toFixed(2),
+                                            })
+                                          }
+                                          className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1976F3] dark:hover:text-blue-400 underline decoration-dotted decoration-slate-300 dark:decoration-slate-600 underline-offset-4 cursor-pointer"
+                                        >
+                                          {formatPrice(product.salePrice)}
+                                        </button>
+                                        {typeof product.wholesalePrice === 'number' &&
+                                        product.wholesalePrice > 0 ? (
+                                          <div className="text-[11px] text-[#1976F3] dark:text-blue-400">
+                                            Topdan: {product.wholesalePrice.toFixed(2)} ₼
+                                          </div>
+                                        ) : null}
+                                      </>
+                                    )}
+                                  </td>
+
+                                  <td className="py-3 px-3 whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onTogglePublicProductVisibility(product, !isVisible)
+                                      }
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                                        isVisible
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700'
+                                      }`}
+                                    >
+                                      {isVisible ? (
+                                        <>
+                                          <Eye className="w-3.5 h-3.5" />
+                                          <span>Aktiv</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <EyeOff className="w-3.5 h-3.5" />
+                                          <span>Gizli</span>
+                                        </>
+                                      )}
+                                    </button>
                                   </td>
 
                                   <td className="py-3 px-4 text-right whitespace-nowrap">
                                     <div className="inline-flex items-center gap-1">
                                       <button
                                         type="button"
+                                        onClick={() => onCloneProduct(product)}
+                                        title="Bu məhsulu kopyala / klonla"
+                                        className="p-2 text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-lg cursor-pointer"
+                                        aria-label={`${product.name} klonla`}
+                                      >
+                                        <Copy className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
                                         onClick={() => onOpenEditProduct(product)}
+                                        title="Qiymət, şəkil və məlumatı redaktə et"
                                         className="p-2 text-slate-500 dark:text-slate-400 hover:text-[#1976F3] dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 rounded-lg cursor-pointer"
                                         aria-label={`${product.name} redaktə et`}
                                       >
@@ -1836,9 +2673,11 @@ export function InventoryDashboard({
                     <AnimatePresence mode="popLayout" initial>
                       {filteredProducts.map((product, index) => {
                         const status = getStockStatus(product);
+                        const isVisible =
+                          publicVisibilityMap.get(product.id) ?? true;
                         const staggerDelay = shouldReduceMotion
                           ? 0
-                          : Math.min(index * 0.035, 0.36);
+                          : Math.min(index * 0.03, 0.3);
                         return (
                           <motion.div
                             key={product.id}
@@ -1846,14 +2685,14 @@ export function InventoryDashboard({
                             initial={
                               shouldReduceMotion
                                 ? false
-                                : { opacity: 0, y: 12, scale: 0.98 }
+                                : { opacity: 0, y: 10, scale: 0.98 }
                             }
                             animate={{
                               opacity: 1,
                               y: 0,
                               scale: 1,
                               transition: {
-                                duration: shouldReduceMotion ? 0 : 0.26,
+                                duration: shouldReduceMotion ? 0 : 0.22,
                                 delay: staggerDelay,
                                 ease: [0.22, 1, 0.36, 1],
                               },
@@ -1865,18 +2704,10 @@ export function InventoryDashboard({
                                     opacity: 0,
                                     scale: 0.96,
                                     y: -8,
-                                    transition: { duration: 0.18, ease: 'easeIn' },
+                                    transition: { duration: 0.16, ease: 'easeIn' },
                                   }
                             }
-                            whileHover={
-                              shouldReduceMotion
-                                ? undefined
-                                : {
-                                    scale: 1.015,
-                                    transition: { duration: 0.18, ease: 'easeOut' },
-                                  }
-                            }
-                            className="bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 transition-[box-shadow,border-color] duration-200 ease-out hover:shadow-lg hover:shadow-slate-900/10 dark:hover:shadow-black/45 hover:border-blue-300/80 dark:hover:border-blue-700/70"
+                            className="bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3"
                           >
                             <div className="flex items-start justify-between gap-3">
                               <div className="flex items-center gap-3 min-w-0">
@@ -1884,8 +2715,10 @@ export function InventoryDashboard({
                                   name={product.name}
                                   category={product.category}
                                   icon={product.icon}
-                                  sizeClassName="w-10 h-10"
-                                  imgClassName="w-8 h-8"
+                                  imageUrl={product.imageUrl}
+                                  imageDataUrl={product.imageDataUrl}
+                                  sizeClassName="w-11 h-11"
+                                  imgClassName="w-9 h-9"
                                 />
                                 <div className="min-w-0">
                                   <button
@@ -1898,12 +2731,26 @@ export function InventoryDashboard({
                                   <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                                     {product.category}
                                     {product.brand ? ` · ${product.brand}` : ''}
-                                    {product.shelfLocation ? ` · ${product.shelfLocation}` : ''}
                                   </div>
                                 </div>
                               </div>
-                              <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                                {formatPrice(product.salePrice)}
+                              <div className="text-right font-mono tabular-nums whitespace-nowrap">
+                                <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                                  {formatPrice(product.salePrice)}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onTogglePublicProductVisibility(product, !isVisible)
+                                  }
+                                  className={`text-[11px] font-sans font-semibold mt-0.5 cursor-pointer ${
+                                    isVisible
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  {isVisible ? 'Vitrin: Aktiv' : 'Vitrin: Gizli'}
+                                </button>
                               </div>
                             </div>
 
@@ -1961,6 +2808,15 @@ export function InventoryDashboard({
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
+                                  onClick={() => onCloneProduct(product)}
+                                  title="Məhsulu klonla"
+                                  className="p-2 text-emerald-700 dark:text-emerald-400 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-950/50 cursor-pointer"
+                                  aria-label="Klonla"
+                                >
+                                  <Copy className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => onOpenEditProduct(product)}
                                   className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                                 >
@@ -1987,6 +2843,74 @@ export function InventoryDashboard({
           ) : null}
         </main>
       </div>
+
+      {/* Fixed Mobile / Tablet Quick-Nav Bar */}
+      <nav
+        aria-label="Mobil sürətli menyu"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-2 py-1.5 grid grid-cols-5 gap-1"
+      >
+        <button
+          type="button"
+          onClick={() => handleNavSelect('home')}
+          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-semibold cursor-pointer ${
+            activeView === 'home'
+              ? 'text-[#1976F3] dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Home className="w-4 h-4 mb-0.5" />
+          <span>Panel</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleNavSelect('inventory', 'all')}
+          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-semibold cursor-pointer ${
+            isWarehouseActive
+              ? 'text-[#1976F3] dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Package className="w-4 h-4 mb-0.5" />
+          <span>Məhsullar</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleNavSelect('orders')}
+          className={`relative flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-semibold cursor-pointer ${
+            activeView === 'orders'
+              ? 'text-[#1976F3] dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <ShoppingBag className="w-4 h-4 mb-0.5" />
+          <span>Sifarişlər</span>
+          {pendingOrders.length > 0 ? (
+            <span className="absolute top-0.5 right-3 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-mono font-bold flex items-center justify-center">
+              {pendingOrders.length}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleNavSelect('pos')}
+          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-semibold cursor-pointer ${
+            activeView === 'pos'
+              ? 'text-[#1976F3] dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Barcode className="w-4 h-4 mb-0.5" />
+          <span>Kassa</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className="flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-semibold text-slate-500 dark:text-slate-400 cursor-pointer"
+        >
+          <Menu className="w-4 h-4 mb-0.5" />
+          <span>Menyu</span>
+        </button>
+      </nav>
     </div>
   );
 }

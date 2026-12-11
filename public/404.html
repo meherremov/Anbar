@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="az">
+  <head>
+    <meta charset="utf-8" />
+    <title>Məktəbli — Yönləndirilir...</title>
+    <script>
+      (function () {
+        var path = window.location.pathname || '/';
+        var cleanPath = path.replace(/\/+$/, '');
+        var parts = cleanPath.split('/').filter(Boolean);
+        var last = (parts[parts.length - 1] || '').toLowerCase();
+
+        if (
+          last === 'sayt' ||
+          last === 'panel' ||
+          last === 'vitrin' ||
+          last === 'store' ||
+          last === 'admin' ||
+          last === 'kassa'
+        ) {
+          var baseParts = parts.slice(0, -1);
+          var basePath = baseParts.length > 0 ? '/' + baseParts.join('/') + '/' : '/';
+          var targetRoute =
+            last === 'sayt' || last === 'vitrin' || last === 'store' ? 'sayt' : 'panel';
+          window.location.replace(
+            window.location.origin +
+              basePath +
+              '?route=/' +
+              encodeURIComponent(targetRoute) +
+              window.location.hash
+          );
+          return;
+        }
+
+        // Preserve GitHub Pages project repo prefix (e.g. /anbar/) on unknown subpaths
+        if (parts.length > 0 && parts[0].toLowerCase() === 'anbar') {
+          window.location.replace(window.location.origin + '/anbar/');
+          return;
+        }
+
+        window.location.replace(window.location.origin + '/');
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>
