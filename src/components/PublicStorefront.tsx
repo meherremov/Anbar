@@ -22,7 +22,6 @@ import {
   Package,
   Phone,
   Plus,
-  Scale,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -46,6 +45,7 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { db, STOREFRONT_OWNER_EMAIL } from '../firebase';
 import {
@@ -82,6 +82,7 @@ import { normalizePromoCodeInput } from './CampaignsModule';
 import type { ServerAuthSession } from './AuthScreen';
 import { CustomerAuthModal } from './CustomerAuthModal';
 import { ProductThumb } from './ProductThumb';
+import { StorefrontBrandLogo } from './StorefrontBrandLogo';
 
 interface PublicStorefrontProps {
   theme: AppTheme;
@@ -131,7 +132,6 @@ type CheckoutStep = 'cart' | 'checkout';
 
 const CART_STORAGE_KEY = 'mektebli_sayt_cart_v2';
 const WISHLIST_STORAGE_KEY = 'mektebli_sayt_wishlist_v1';
-const COMPARE_STORAGE_KEY = 'mektebli_sayt_compare_v1';
 const HOME_PRODUCT_PREVIEW_COUNT = 6;
 const CATALOG_LOAD_STEP = 12;
 
@@ -184,6 +184,7 @@ export function PublicStorefront({
   onCustomerGoogleSignIn,
   onCustomerSignOut,
 }: PublicStorefrontProps) {
+  const shouldReduceMotion = useReducedMotion();
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const handleAuthNavigate = () => {
     if (onAuthSessionSuccess && onCustomerGoogleSignIn) {
@@ -258,22 +259,10 @@ export function PublicStorefront({
     }
   });
 
-  const [compareIds, setCompareIds] = useState<string[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(COMPARE_STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw) as string[];
-      return Array.isArray(parsed) ? parsed.slice(0, 4) : [];
-    } catch {
-      return [];
-    }
-  });
-
   // Drawers & Modals
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [drawerView, setDrawerView] = useState<DrawerView>('bag');
   const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>('cart');
-  const [compareModalOpen, setCompareModalOpen] = useState<boolean>(false);
 
   // PDP Modal state
   const [pdpProduct, setPdpProduct] = useState<PublicProduct | null>(null);
@@ -313,6 +302,17 @@ export function PublicStorefront({
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (!pdpProduct) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPdpProduct(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pdpProduct]);
+
+  useEffect(() => {
     if (!customerUser) return;
     if (customerUser.displayName) {
       setCustomerName((prev) => (prev.trim() ? prev : customerUser.displayName));
@@ -350,14 +350,6 @@ export function PublicStorefront({
       // Ignore
     }
   }, [wishlistIds]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(COMPARE_STORAGE_KEY, JSON.stringify(compareIds));
-    } catch {
-      // Ignore
-    }
-  }, [compareIds]);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -1013,13 +1005,6 @@ export function PublicStorefront({
       .filter((p): p is PublicProduct => Boolean(p));
   }, [storefrontProducts, wishlistIds]);
 
-  const compareProducts = useMemo(() => {
-    const byId = new Map(storefrontProducts.map((p) => [p.id, p]));
-    return compareIds
-      .map((id) => byId.get(id))
-      .filter((p): p is PublicProduct => Boolean(p));
-  }, [storefrontProducts, compareIds]);
-
   const pdpRelatedProducts = useMemo(() => {
     if (!pdpProduct) return [];
     const pdpCat = matchStorefrontCategoryMeta(pdpProduct.category, pdpProduct.name);
@@ -1105,21 +1090,6 @@ export function PublicStorefront({
       }
       setToastMessage('Seçilmişlərə əlavə edildi');
       return [product.id, ...prev].slice(0, 30);
-    });
-  };
-
-  const toggleCompare = (product: PublicProduct) => {
-    setCompareIds((prev) => {
-      if (prev.includes(product.id)) {
-        setToastMessage('Müqayisədən çıxarıldı');
-        return prev.filter((id) => id !== product.id);
-      }
-      if (prev.length >= 4) {
-        setToastMessage('Müqayisə üçün maksimum 4 məhsul seçilə bilər');
-        return prev;
-      }
-      setToastMessage('Müqayisə siyahısına əlavə edildi');
-      return [...prev, product.id];
     });
   };
 
@@ -1524,12 +1494,13 @@ export function PublicStorefront({
           ref={megaMenuRef}
           className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between gap-6 relative"
         >
-          {/* Zone 1: Brand Wordmark */}
+          {/* Zone 1: Creative Stationery Brand Mark & Wordmark */}
           <a
             href="#top"
-            className="font-display text-xl font-extrabold tracking-tight text-[#172554] dark:text-white whitespace-nowrap shrink-0"
+            aria-label={meta.storeName}
+            className="inline-flex items-center whitespace-nowrap shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E14D2A]"
           >
-            {meta.storeName}
+            <StorefrontBrandLogo storeName={meta.storeName} size="header" />
           </a>
 
           {/* Zone 2: Clean Typographic Nav Links */}
@@ -1620,21 +1591,6 @@ export function PublicStorefront({
               {wishlistProducts.length > 0 ? (
                 <span className="font-mono tabular-nums text-[11px] font-bold">
                   {wishlistProducts.length}
-                </span>
-              ) : null}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCompareModalOpen(true)}
-              aria-label="Müqayisə"
-              title="Müqayisə"
-              className="inline-flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#172554] dark:hover:text-white whitespace-nowrap cursor-pointer"
-            >
-              <Scale className="w-4 h-4" />
-              {compareProducts.length > 0 ? (
-                <span className="font-mono tabular-nums text-[11px] font-bold">
-                  {compareProducts.length}
                 </span>
               ) : null}
             </button>
@@ -1917,8 +1873,8 @@ export function PublicStorefront({
         <section className={heroSectionClass}>
           <div className="max-w-[1360px] mx-auto grid grid-cols-1 lg:grid-cols-12 items-stretch min-h-[460px]">
             {/* Left Ink Column */}
-            <div className="lg:col-span-6 px-4 sm:px-6 lg:px-8 py-10 sm:py-14 flex flex-col justify-between gap-8">
-              <div className="space-y-6">
+            <div className="lg:col-span-6 px-4 sm:px-6 lg:px-8 py-10 sm:py-14 flex flex-col justify-center gap-7">
+              <div className="space-y-5">
                 {/* Clean Underlined Campaign Selector */}
                 <div className="flex items-center gap-6 border-b pb-3 border-slate-300 dark:border-white/15">
                   <button
@@ -1958,65 +1914,34 @@ export function PublicStorefront({
                 </p>
               </div>
 
-              <div className="space-y-6">
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowcaseTab(
-                        heroCampaign === 'corporate' ? 'bundles' : 'all'
-                      );
-                      document
-                        .getElementById('kataloq')
-                        ?.scrollIntoView({ behavior: 'smooth' });
-                    }}
-                    className={`inline-flex items-center gap-2.5 px-6 py-3 rounded-md text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${primaryCtaClass}`}
-                  >
-                    <span>
-                      {heroCampaign === 'corporate'
-                        ? 'Ofis paketlərinə bax'
-                        : 'Kataloqa keç'}
-                    </span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowcaseTab(
+                      heroCampaign === 'corporate' ? 'bundles' : 'all'
+                    );
+                    document
+                      .getElementById('kataloq')
+                      ?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className={`inline-flex items-center gap-2.5 px-6 py-3 rounded-md text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${primaryCtaClass}`}
+                >
+                  <span>
+                    {heroCampaign === 'corporate'
+                      ? 'Ofis paketlərinə bax'
+                      : 'Kataloqa keç'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
 
-                  <a
-                    href="#korporativ"
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-md border text-sm font-semibold whitespace-nowrap transition-colors border-slate-400 hover:border-slate-700 text-slate-900 dark:border-white/25 dark:text-white"
-                  >
-                    <Building2 className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-                    <span>Korporativ Sifariş</span>
-                  </a>
-                </div>
-
-                <div className="pt-4 border-t flex flex-wrap items-center gap-x-5 gap-y-2 text-xs tabular-nums border-slate-300 text-slate-700 dark:border-white/15 dark:text-slate-300">
-                  <span>
-                    <strong className="font-mono text-slate-900 dark:text-white">
-                      {baseVisibleProducts.length}
-                    </strong>{' '}
-                    aktiv çeşid
-                  </span>
-                  <span aria-hidden="true" className="opacity-35">
-                    /
-                  </span>
-                  <span>
-                    <strong className="font-mono text-slate-900 dark:text-white">
-                      10+ · 50+
-                    </strong>{' '}
-                    topdan tariflər
-                  </span>
-                  <span aria-hidden="true" className="opacity-35">
-                    /
-                  </span>
-                  <span>
-                    <strong className="font-mono text-slate-900 dark:text-white">
-                      {effectiveFreeThreshold === 0
-                        ? 'Bütün sifarişlər'
-                        : `${effectiveFreeThreshold.toFixed(0)} ₼+`}
-                    </strong>{' '}
-                    pulsuz Bakı kuryeri
-                  </span>
-                </div>
+                <a
+                  href="#korporativ"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-md border text-sm font-semibold whitespace-nowrap transition-colors border-slate-400 hover:border-slate-700 text-slate-900 dark:border-white/25 dark:text-white"
+                >
+                  <Building2 className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                  <span>Korporativ Sifariş</span>
+                </a>
               </div>
             </div>
 
@@ -2051,7 +1976,7 @@ export function PublicStorefront({
                         </div>
                         <div className="font-display text-sm sm:text-base font-bold leading-snug mt-0.5">
                           {heroCampaign === 'school'
-                            ? 'Məktəbə hazırlıq dəstləri'
+                            ? 'Məktəb və dəftərxana ləvazimatları'
                             : 'Aylıq ofis təchizatı'}
                         </div>
                       </div>
@@ -2112,17 +2037,17 @@ export function PublicStorefront({
           </div>
         </section>
 
-        {/* Category Cards Grid (5-Column Campus Cards) */}
+        {/* Category Strip (Compact 5-Column Campus Tiles) */}
         <section
           id="kateqoriyalar"
-          className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12"
+          className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-5"
         >
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-6">
-            <div>
-              <div className="text-[11px] font-mono uppercase tracking-widest font-semibold text-[#E14D2A]">
+          <div className="flex items-center justify-between gap-3 mb-2.5">
+            <div className="flex items-baseline gap-2.5 flex-wrap">
+              <span className="text-[10px] font-mono uppercase tracking-widest font-semibold text-[#E14D2A]">
                 Kataloq İndeksi
-              </div>
-              <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#172554] dark:text-white mt-1">
+              </span>
+              <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[#172554] dark:text-white">
                 Əsas Məhsul Bölmələri
               </h2>
             </div>
@@ -2130,14 +2055,14 @@ export function PublicStorefront({
               <button
                 type="button"
                 onClick={() => jumpToCategoryPillar('all')}
-                className="text-xs font-semibold hover:underline cursor-pointer self-start sm:self-auto text-[#E14D2A]"
+                className="text-xs font-semibold hover:underline cursor-pointer shrink-0 text-[#E14D2A]"
               >
-                Bütün bölmələri göstər →
+                Hamısını göstər →
               </button>
             ) : null}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
             {STOREFRONT_CATEGORIES.map((cat, idx) => {
               const count = categoryCounts.get(cat.id) || 0;
               const active = selectedCategoryPillar === cat.id;
@@ -2146,40 +2071,37 @@ export function PublicStorefront({
                 <button
                   key={cat.id}
                   type="button"
+                  title={cat.title}
                   onClick={() => jumpToCategoryPillar(active ? 'all' : cat.id)}
-                  className={`group bg-white dark:bg-[#0F172A] rounded-xl overflow-hidden text-left border flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${
+                  className={`group bg-white dark:bg-[#0F172A] rounded-lg p-2 text-left border flex items-center gap-2.5 transition-all duration-150 cursor-pointer ${
                     active
-                      ? 'border-[#E14D2A] ring-2 ring-[#E14D2A]/30'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-[#E14D2A]/60'
+                      ? 'border-[#E14D2A] ring-1 ring-[#E14D2A]/40 bg-orange-50/40 dark:bg-orange-950/20'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-[#E14D2A]/60 hover:bg-slate-50/70 dark:hover:bg-slate-900/60'
                   }`}
                 >
-                  <div className="relative h-36 bg-[#F8FAFC] dark:bg-slate-900 overflow-hidden border-b border-slate-100 dark:border-slate-800">
+                  <div className="relative w-11 h-11 rounded-md bg-[#F8FAFC] dark:bg-slate-900 overflow-hidden border border-slate-100 dark:border-slate-800 shrink-0">
                     <img
                       src={cat.image}
                       alt={cat.title}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                     />
                   </div>
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                        <span>0{idx + 1}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{count} çeşid</span>
-                      </div>
-                      <h3 className="font-display text-sm font-bold text-[#172554] dark:text-white leading-snug">
-                        {cat.title}
-                      </h3>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
-                        {cat.subCategories.join(' · ')}
-                      </p>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums leading-none">
+                      0{idx + 1} · {count} çeşid
                     </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#E14D2A] group-hover:translate-x-0.5 transition-transform">
-                      <span>Kataloqa bax</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
+                    <h3 className="font-display text-xs font-bold text-[#172554] dark:text-white leading-tight truncate mt-1">
+                      {cat.shortTitle}
+                    </h3>
                   </div>
+                  <ArrowRight
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 ${
+                      active
+                        ? 'text-[#E14D2A]'
+                        : 'text-slate-400 group-hover:text-[#E14D2A]'
+                    }`}
+                  />
                 </button>
               );
             })}
@@ -2527,258 +2449,253 @@ export function PublicStorefront({
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6">
                     {displayedProducts.map((product) => {
-                    const cardQty = getCardQty(product);
-                    const inCart = cart[product.id];
-                    const activeQty = inCart ? inCart.quantity : cardQty;
-                    const tierInfo = resolveTieredUnitPrice(product, activeQty);
-                    const minWholesalePrice =
-                      typeof product.wholesalePrice === 'number' &&
-                      product.wholesalePrice > 0
-                        ? product.wholesalePrice
-                        : Math.round(product.salePrice * 0.92 * 100) / 100;
-                    const wholesaleMin = product.wholesaleMinQty || 10;
-                    const isLowStock =
-                      product.inStock && product.stockQuantity <= 10;
-                    const isWishlisted = wishlistIds.includes(product.id);
-                    const isCompared = compareIds.includes(product.id);
-                    const hasDiscount =
-                      typeof product.compareAtPrice === 'number' &&
-                      product.compareAtPrice > product.salePrice;
-                    const discountPct = hasDiscount
-                      ? Math.round(
-                          ((product.compareAtPrice! - product.salePrice) /
-                            product.compareAtPrice!) *
-                            100
-                        )
-                      : 0;
-                    const editorialTag = hasDiscount
-                      ? `-${discountPct}% ENDİRİM`
-                      : product.isBundle
-                      ? 'OFİS PAKETİ'
-                      : product.isBestSeller
-                      ? 'ƏN ÇOX SATILAN'
-                      : product.isNewArrival
-                      ? 'YENİ'
-                      : null;
+                      const cardQty = getCardQty(product);
+                      const inCart = cart[product.id];
+                      const activeQty = inCart ? inCart.quantity : cardQty;
+                      const tierInfo = resolveTieredUnitPrice(product, activeQty);
+                      const minWholesalePrice =
+                        typeof product.wholesalePrice === 'number' &&
+                        product.wholesalePrice > 0
+                          ? product.wholesalePrice
+                          : Math.round(product.salePrice * 0.92 * 100) / 100;
+                      const wholesaleMin = product.wholesaleMinQty || 10;
+                      const isLowStock =
+                        product.inStock && product.stockQuantity <= 10;
+                      const isWishlisted = wishlistIds.includes(product.id);
+                      const hasDiscount =
+                        typeof product.compareAtPrice === 'number' &&
+                        product.compareAtPrice > product.salePrice;
+                      const discountPct = hasDiscount
+                        ? Math.round(
+                            ((product.compareAtPrice! - product.salePrice) /
+                              product.compareAtPrice!) *
+                              100
+                          )
+                        : 0;
+                      const editorialTag = hasDiscount
+                        ? `-${discountPct}% ENDİRİM`
+                        : product.isBundle
+                        ? 'OFİS PAKETİ'
+                        : product.isBestSeller
+                        ? 'ƏN ÇOX SATILAN'
+                        : product.isNewArrival
+                        ? 'YENİ'
+                        : null;
 
-                    return (
-                      <article
-                        key={product.id}
-                        className="group bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-400 dark:hover:border-slate-600"
-                      >
-                        <div>
-                          {/* Clean Studio Pedestal Stage */}
-                          <div className="relative h-52 bg-[#F1F3F7] dark:bg-[#0B1322] border-b border-slate-100 dark:border-slate-800 overflow-hidden">
-                            <button
-                              type="button"
-                              onClick={() => openPdp(product)}
-                              className="w-full h-full flex items-center justify-center cursor-pointer"
-                              aria-label={`${product.name} ətraflı bax`}
-                            >
-                              <ProductThumb
-                                name={product.name}
-                                category={product.category}
-                                icon={product.icon}
-                                imageUrl={product.imageUrl}
-                                imageDataUrl={product.imageDataUrl}
-                                sizeClassName={
-                                  product.imageDataUrl || product.imageUrl
-                                    ? 'w-full h-full border-0 bg-transparent shadow-none rounded-none'
-                                    : 'w-28 h-28 border-0 bg-transparent shadow-none'
-                                }
-                                imgClassName="w-24 h-24 drop-shadow-md transition-transform duration-300 group-hover:scale-110"
-                              />
-                            </button>
-
-                            {/* Unboxed Single Editorial Text Tag */}
-                            {editorialTag ? (
-                              <span
-                                className={`pointer-events-none absolute top-3 left-3.5 text-[10px] font-mono font-bold tracking-wider ${
-                                  hasDiscount
-                                    ? 'text-rose-600 dark:text-rose-400'
-                                    : 'text-[#165DFF] dark:text-blue-400'
-                                }`}
+                      return (
+                        <article
+                          key={product.id}
+                          className="group bg-white dark:bg-[#0F172A] border border-slate-200/90 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_-12px_rgba(23,37,84,0.14)] dark:hover:shadow-[0_14px_32px_-12px_rgba(0,0,0,0.55)] hover:border-[#172554]/25 dark:hover:border-slate-700"
+                        >
+                          <div>
+                            {/* Modern Studio Image Pedestal */}
+                            <div className="relative h-56 bg-gradient-to-b from-[#F4F6FA] to-[#ECEFF6] dark:from-[#0C1528] dark:to-[#0A1120] border-b border-slate-100 dark:border-slate-800/80 overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() => openPdp(product)}
+                                className="w-full h-full flex items-center justify-center cursor-pointer"
+                                aria-label={`${product.name} ətraflı bax`}
                               >
-                                {editorialTag}
-                              </span>
-                            ) : null}
+                                <ProductThumb
+                                  name={product.name}
+                                  category={product.category}
+                                  icon={product.icon}
+                                  imageUrl={product.imageUrl}
+                                  imageDataUrl={product.imageDataUrl}
+                                  sizeClassName={
+                                    product.imageDataUrl || product.imageUrl
+                                      ? 'w-full h-full border-0 bg-transparent shadow-none rounded-none'
+                                      : 'w-28 h-28 border-0 bg-transparent shadow-none'
+                                  }
+                                  imgClassName="w-24 h-24 drop-shadow-md transition-transform duration-300 ease-out group-hover:scale-[1.07]"
+                                />
+                              </button>
 
-                            {/* Wishlist & Compare Corner Icons */}
-                            <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
+                              {/* Single Quiet Text Kicker */}
+                              {editorialTag ? (
+                                <span
+                                  className={`pointer-events-none absolute top-3.5 left-4 text-[10px] font-mono font-bold tracking-wider ${
+                                    hasDiscount
+                                      ? 'text-[#E14D2A] dark:text-[#FF8A6B]'
+                                      : 'text-[#172554] dark:text-blue-400'
+                                  }`}
+                                >
+                                  {editorialTag}
+                                </span>
+                              ) : null}
+
+                              {/* Floating Wishlist Trigger */}
                               <button
                                 type="button"
                                 onClick={() => toggleWishlist(product)}
                                 aria-label="Seçilmişlərə əlavə et"
-                                className="p-1.5 rounded-sm bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-rose-500 cursor-pointer"
+                                className={`absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center border backdrop-blur-sm transition-all duration-150 cursor-pointer ${
+                                  isWishlisted
+                                    ? 'bg-rose-50/95 dark:bg-rose-950/80 border-rose-200 dark:border-rose-800 text-[#E14D2A]'
+                                    : 'bg-white/90 dark:bg-slate-900/90 border-slate-200/80 dark:border-slate-700/80 text-slate-500 dark:text-slate-300 hover:text-[#E14D2A] hover:border-rose-200'
+                                }`}
                               >
                                 <Heart
                                   className={`w-3.5 h-3.5 ${
-                                    isWishlisted ? 'text-rose-500 fill-rose-500' : ''
+                                    isWishlisted ? 'text-[#E14D2A] fill-[#E14D2A]' : ''
                                   }`}
                                 />
                               </button>
+                            </div>
+
+                            {/* Modern Card Typography */}
+                            <div className="p-4 sm:p-5 space-y-2.5">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-semibold text-[#172554]/80 dark:text-blue-400 truncate">
+                                  {product.brand || product.category}
+                                </span>
+                                <span className="font-mono text-slate-400 dark:text-slate-500 tabular-nums truncate">
+                                  {product.sku || product.productId.slice(0, 10)}
+                                </span>
+                              </div>
+
                               <button
                                 type="button"
-                                onClick={() => toggleCompare(product)}
-                                aria-label="Müqayisə et"
-                                className={`p-1.5 rounded-sm border cursor-pointer ${
-                                  isCompared
-                                    ? 'bg-[#0D1A30] border-[#0D1A30] text-white'
-                                    : 'bg-white/90 dark:bg-slate-900/90 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-[#165DFF]'
-                                }`}
+                                onClick={() => openPdp(product)}
+                                className="font-display text-left text-[15px] sm:text-base font-bold text-[#0D1A30] dark:text-white group-hover:text-[#E14D2A] dark:group-hover:text-[#FF8A6B] transition-colors line-clamp-2 leading-snug min-h-[2.625rem] w-full cursor-pointer"
                               >
-                                <Scale className="w-3.5 h-3.5" />
+                                {product.name}
                               </button>
+
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                {!product.inStock ? (
+                                  <span className="text-slate-400">Hazırda bitib</span>
+                                ) : isLowStock ? (
+                                  <span className="font-medium text-amber-700 dark:text-amber-400">
+                                    Məhdud sayda
+                                  </span>
+                                ) : (
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                    Anbarda var
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openPdp(product)}
+                                  className="text-[11px] font-semibold text-[#165DFF] dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  Ətraflı →
+                                </button>
+                              </div>
                             </div>
                           </div>
 
-                          {/* Card Body Typography */}
-                          <div className="p-4 space-y-2">
-                            <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                              <span className="font-semibold text-[#0D1A30] dark:text-blue-400 truncate">
-                                {product.brand || product.category}
-                              </span>
-                              <span className="tabular-nums truncate">
-                                {product.sku || product.productId.slice(0, 10)}
-                              </span>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => openPdp(product)}
-                              className="font-display text-left text-[15px] font-bold text-[#0D1A30] dark:text-white hover:text-[#165DFF] dark:hover:text-blue-400 line-clamp-2 leading-snug cursor-pointer"
-                            >
-                              {product.name}
-                            </button>
-
-                            <div className="text-xs tabular-nums">
-                              {!product.inStock ? (
-                                <span className="text-slate-400">Hazırda bitib</span>
-                              ) : isLowStock ? (
-                                <span className="font-medium text-amber-700 dark:text-amber-400">
-                                  Məhdud sayda · {product.stockQuantity} {product.unit}
-                                </span>
-                              ) : (
-                                <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                                  Anbarda var · {product.stockQuantity} {product.unit}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Pricing & Unified Split Purchase Bar */}
-                        <div className="px-4 pb-4 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                          <div className="flex items-end justify-between gap-2">
-                            <div>
-                              <div className="flex items-baseline gap-2">
-                                <span className="text-lg font-extrabold font-mono tabular-nums text-[#0D1A30] dark:text-white">
-                                  {formatMoney(tierInfo.unitPrice)}
-                                </span>
+                          {/* Modern Inset Price & Action Block */}
+                          <div className="px-4 sm:px-5 pb-4 sm:pb-5 space-y-3">
+                            <div className="rounded-lg bg-[#F6F8FC] dark:bg-[#0B1324] border border-slate-100 dark:border-slate-800/80 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                              <div>
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="text-lg sm:text-[19px] font-extrabold font-mono tabular-nums tracking-tight text-[#172554] dark:text-white">
+                                    {formatMoney(tierInfo.unitPrice)}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    / {product.unit}
+                                  </span>
+                                </div>
                                 {hasDiscount ? (
-                                  <span className="text-xs font-mono tabular-nums text-slate-400 line-through">
+                                  <span className="text-[11px] font-mono tabular-nums text-slate-400 line-through">
                                     {formatMoney(product.compareAtPrice!)}
                                   </span>
                                 ) : null}
                               </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                Topdan ({wholesaleMin}+):{' '}
-                                <strong className="font-mono text-[#0D1A30] dark:text-slate-200">
-                                  {formatMoney(minWholesalePrice)}
-                                </strong>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => openPdp(product)}
-                              className="text-xs font-semibold hover:underline whitespace-nowrap cursor-pointer text-[#165DFF]"
-                            >
-                              Ətraflı →
-                            </button>
-                          </div>
 
-                          {!product.inStock ? (
-                            <div className="text-xs font-medium text-center py-2.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500">
-                              Stokda yoxdur
+                              <div className="text-right tabular-nums shrink-0">
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                  Topdan ({wholesaleMin}+)
+                                </div>
+                                <div className="text-xs font-extrabold font-mono text-[#172554] dark:text-blue-300">
+                                  {formatMoney(minWholesalePrice)}
+                                </div>
+                              </div>
                             </div>
-                          ) : inCart ? (
-                            <div className="flex items-stretch border border-emerald-600 dark:border-emerald-700 rounded-md overflow-hidden">
-                              <div className="inline-flex items-center bg-slate-50 dark:bg-slate-900 border-r border-emerald-600/30">
+
+                            {!product.inStock ? (
+                              <div className="text-xs font-semibold text-center py-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500">
+                                Stokda yoxdur
+                              </div>
+                            ) : inCart ? (
+                              <div className="flex items-stretch h-10 border border-emerald-600 dark:border-emerald-700 rounded-lg overflow-hidden">
+                                <div className="inline-flex items-center bg-slate-50 dark:bg-slate-900 border-r border-emerald-600/30">
+                                  <button
+                                    type="button"
+                                    onClick={() => adjustCartQty(product.id, -1)}
+                                    className="px-3 h-full text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                                    aria-label="Miqdarı azalt"
+                                  >
+                                    <Minus className="w-3.5 h-3.5" />
+                                  </button>
+                                  <span className="px-2.5 text-xs font-mono font-bold tabular-nums text-[#0D1A30] dark:text-white">
+                                    {inCart.quantity}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => adjustCartQty(product.id, 1)}
+                                    disabled={
+                                      inCart.quantity >= Math.floor(product.stockQuantity)
+                                    }
+                                    className="px-3 h-full text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer transition-colors"
+                                    aria-label="Miqdarı artır"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                                 <button
                                   type="button"
-                                  onClick={() => adjustCartQty(product.id, -1)}
-                                  className="px-2.5 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
-                                  aria-label="Miqdarı azalt"
+                                  onClick={() => {
+                                    setDrawerView('bag');
+                                    setCheckoutStep('cart');
+                                    setDrawerOpen(true);
+                                  }}
+                                  className="flex-1 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
                                 >
-                                  <Minus className="w-3.5 h-3.5" />
-                                </button>
-                                <span className="px-2 text-xs font-mono font-bold tabular-nums text-[#0D1A30] dark:text-white">
-                                  {inCart.quantity}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => adjustCartQty(product.id, 1)}
-                                  disabled={
-                                    inCart.quantity >= Math.floor(product.stockQuantity)
-                                  }
-                                  className="px-2.5 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-                                  aria-label="Miqdarı artır"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
+                                  Səbətdədir
                                 </button>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDrawerView('bag');
-                                  setCheckoutStep('cart');
-                                  setDrawerOpen(true);
-                                }}
-                                className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-                              >
-                                Səbətdədir
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex items-stretch border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden">
-                              <div className="inline-flex items-center bg-[#F6F7F9] dark:bg-slate-900 border-r border-slate-200 dark:border-slate-700">
+                            ) : (
+                              <div className="flex items-stretch gap-2 h-10">
+                                <div className="inline-flex items-center bg-[#F4F6FA] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setCardQty(product, cardQty - 1)}
+                                    className="px-2.5 h-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                                    aria-label="Sayını azalt"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  <span className="px-2 text-xs font-mono font-bold tabular-nums text-[#172554] dark:text-white">
+                                    {cardQty}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCardQty(product, cardQty + 1)}
+                                    disabled={cardQty >= Math.floor(product.stockQuantity)}
+                                    className="px-2.5 h-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer transition-colors"
+                                    aria-label="Sayını artır"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                  </button>
+                                </div>
                                 <button
                                   type="button"
-                                  onClick={() => setCardQty(product, cardQty - 1)}
-                                  className="px-2.5 py-2 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
-                                  aria-label="Sayını azalt"
+                                  onClick={() => addToCart(product, cardQty)}
+                                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${cardActionBtnClass}`}
                                 >
-                                  <Minus className="w-3 h-3" />
-                                </button>
-                                <span className="px-2 text-xs font-mono font-semibold tabular-nums">
-                                  {cardQty}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setCardQty(product, cardQty + 1)}
-                                  disabled={cardQty >= Math.floor(product.stockQuantity)}
-                                  className="px-2.5 py-2 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-                                  aria-label="Sayını artır"
-                                >
-                                  <Plus className="w-3 h-3" />
+                                  <ShoppingBag className="w-3.5 h-3.5" />
+                                  <span>Səbətə at</span>
                                 </button>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => addToCart(product, cardQty)}
-                                className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${cardActionBtnClass}`}
-                              >
-                                <ShoppingBag className="w-3.5 h-3.5" />
-                                <span>Səbətə at</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
 
                   {filteredProducts.length > HOME_PRODUCT_PREVIEW_COUNT ? (
@@ -2852,24 +2769,23 @@ export function PublicStorefront({
           </div>
         </section>
 
-        {/* Corporate B2B Procurement Ledger */}
+        {/* Corporate B2B Procurement Strip (Compact) */}
         <section
           id="korporativ"
-          className="bg-[#172554] text-white border-y border-blue-950 py-16"
+          className="bg-[#172554] text-white border-y border-blue-950 py-6 sm:py-7"
         >
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-            <div className="lg:col-span-5 space-y-5">
-              <div className="text-[11px] font-mono uppercase tracking-widest font-semibold text-amber-300">
+          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            <div className="lg:col-span-4 space-y-2.5">
+              <div className="text-[10px] font-mono uppercase tracking-widest font-semibold text-amber-300">
                 Korporativ Təchizat (B2B)
               </div>
-              <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight text-balance">
-                Şirkətlər və müəssisələr üçün müqaviləli ofis təchizatı
+              <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight leading-snug text-balance">
+                Şirkətlər üçün müqaviləli ofis təchizatı
               </h2>
-              <p className="text-sm text-slate-300 leading-relaxed">
-                VÖEN ilə qeydiyyatsız sürətli rəsmiləşdirmə, elektron qaimə-faktura və
-                topdan qiymət cədvəli ilə fasiləsiz tədarük.
+              <p className="text-xs text-slate-300 leading-snug">
+                VÖEN ilə qeydiyyatsız rəsmiləşdirmə, e-Qaimə və topdan qiymət cədvəli.
               </p>
-              <div className="pt-2">
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -2879,61 +2795,61 @@ export function PublicStorefront({
                     setCheckoutStep(cartItems.length > 0 ? 'checkout' : 'cart');
                     setDrawerOpen(true);
                   }}
-                  className={`inline-flex items-center gap-2 px-6 py-3 rounded-md text-white text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer ${primaryCtaClass}`}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-md text-white text-xs font-semibold whitespace-nowrap cursor-pointer ${primaryCtaClass}`}
                 >
-                  <FileText className="w-4 h-4" />
+                  <FileText className="w-3.5 h-3.5" />
                   <span>Korporativ Sifariş Rəsmiləşdir</span>
                 </button>
               </div>
             </div>
 
-            <div className="lg:col-span-7 divide-y divide-white/15 border-y border-white/15">
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {[
                 {
                   num: '01',
                   title: 'Rəsmi Müqavilə və e-Qaimə',
-                  desc: 'Hüquqi şəxslər və fərdi sahibkarlar üçün VÖEN üzərindən elektron qaimə-faktura və müqavilə sənədləşməsi.',
+                  desc: 'Hüquqi şəxslər və fərdi sahibkarlar üçün VÖEN üzərindən e-Qaimə sənədləşməsi.',
                   Icon: FileText,
                 },
                 {
                   num: '02',
-                  title: 'Pilləli Topdan Qiymət Cədvəli',
-                  desc: '10+ və 50+ ədəd sifarişlərdə avtomatik topdan endirimlər və korporativ paket qiymətləri.',
+                  title: 'Pilləli Topdan Qiymət',
+                  desc: '10+ və 50+ ədəd sifarişlərdə avtomatik topdan endirimlər.',
                   Icon: Tag,
                 },
                 {
                   num: '03',
-                  title: 'Bakı Daxili Sürətli Çatdırılma',
+                  title: 'Bakı Daxili Çatdırılma',
                   desc:
                     effectiveFreeThreshold === 0
-                      ? 'Bütün korporativ sifarişlərdə pulsuz kuryer xidməti və ofisinizə birbaşa təhvil.'
+                      ? 'Bütün korporativ sifarişlərdə ofisinizə pulsuz kuryer təhvili.'
                       : `${effectiveFreeThreshold.toFixed(
                           0
-                        )} ₼-dan yuxarı sifarişlərdə pulsuz kuryer xidməti və ofisinizə birbaşa təhvil.`,
+                        )} ₼+ sifarişlərdə ofisinizə pulsuz kuryer təhvili.`,
                   Icon: Truck,
                 },
                 {
                   num: '04',
                   title: 'Fərdi Menecer Dəstəyi',
-                  desc: 'Aylıq təchizat siyahısının hazırlanması, bank köçürmələrinin izlənməsi və zəmanətli məhsul təminatı.',
+                  desc: 'Aylıq təchizat siyahısı və bank köçürmələrinin izlənməsi.',
                   Icon: ShieldCheck,
                 },
               ].map((row) => (
                 <div
                   key={row.num}
-                  className="py-5 flex items-start gap-4 sm:gap-6"
+                  className="p-3 rounded-lg bg-white/5 border border-white/10 flex items-start gap-2.5"
                 >
-                  <span className="font-mono text-xs font-semibold text-blue-300 pt-1 shrink-0">
+                  <span className="font-mono text-[11px] font-semibold text-blue-300 pt-0.5 shrink-0">
                     {row.num}.
                   </span>
-                  <div className="flex-1 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <row.Icon className="w-4 h-4 text-blue-300 shrink-0" />
-                      <h3 className="font-display text-base font-bold text-white">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <row.Icon className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+                      <h3 className="font-display text-xs sm:text-sm font-bold text-white leading-tight truncate">
                         {row.title}
                       </h3>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    <p className="text-[11px] text-slate-300 leading-snug">
                       {row.desc}
                     </p>
                   </div>
@@ -3009,10 +2925,8 @@ export function PublicStorefront({
       {/* Architectural Corporate Footer */}
       <footer className="bg-white dark:bg-[#0B1222] border-t border-slate-200 dark:border-slate-800">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 md:grid-cols-3 gap-8">
-          <div className="space-y-2">
-            <div className="font-display text-lg font-extrabold text-[#0D1A30] dark:text-white">
-              {meta.storeName}
-            </div>
+          <div className="space-y-2.5">
+            <StorefrontBrandLogo storeName={meta.storeName} size="footer" />
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               {meta.subtitle} — pərakəndə və korporativ təchizat platforması.
             </p>
@@ -3098,464 +3012,455 @@ export function PublicStorefront({
       </footer>
 
       {/* Product Detail Page (PDP) Modal */}
-      {pdpProduct ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="absolute inset-0"
-            onClick={() => setPdpProduct(null)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-md shadow-2xl p-5 sm:p-8 space-y-8">
-            <button
-              type="button"
+      <AnimatePresence>
+        {pdpProduct ? (
+          <motion.div
+            key="pdp-dialog"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: shouldReduceMotion ? 0.01 : 0.18 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-[3px]"
+            role="dialog"
+            aria-modal="true"
+            aria-label={pdpProduct.name}
+          >
+            <div
+              className="absolute inset-0"
               onClick={() => setPdpProduct(null)}
-              aria-label="Bağla"
-              className="p-2 text-slate-500 hover:text-[#0D1A30] dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 absolute right-4 top-4 cursor-pointer"
+              aria-hidden="true"
+            />
+            <motion.div
+              key="pdp-card-shell"
+              initial={
+                shouldReduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.94, y: 22 }
+              }
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={
+                shouldReduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.96, y: 12 }
+              }
+              transition={{
+                duration: shouldReduceMotion ? 0.01 : 0.28,
+                ease: [0.16, 1, 0.3, 1],
+              }}
+              className="relative z-10 w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-lg shadow-2xl p-5 sm:p-8 space-y-7"
             >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-7">
-              <div className="lg:col-span-5 space-y-3">
-                <div className="h-64 sm:h-72 rounded-md bg-[#F1F3F7] dark:bg-[#0B1322] border border-slate-200 dark:border-slate-800 overflow-hidden flex items-center justify-center">
-                  {pdpActiveImageIdx === 0 ? (
-                    (pdpProduct.imageDataUrl || pdpProduct.imageUrl) && !pdpCustomImgFailed ? (
-                      <img
-                        src={pdpProduct.imageDataUrl || pdpProduct.imageUrl}
-                        alt={pdpProduct.name}
-                        referrerPolicy="no-referrer"
-                        onError={() => setPdpCustomImgFailed(true)}
-                        className="w-full h-full object-contain p-3"
-                      />
-                    ) : (
-                      <ProductThumb
-                        name={pdpProduct.name}
-                        category={pdpProduct.category}
-                        icon={pdpProduct.icon}
-                        sizeClassName="w-40 h-40 border-0 bg-transparent shadow-none"
-                        imgClassName="w-32 h-32"
-                      />
-                    )
-                  ) : pdpActiveImageIdx === 1 ? (
-                    <img
-                      src={getStorefrontCategoryImage(
-                        pdpProduct.category,
-                        pdpProduct.name,
-                        pdpProduct.imageKey
-                      )}
-                      alt={pdpProduct.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="p-6 text-center space-y-2">
-                      <Package className="w-10 h-10 text-[#165DFF] mx-auto" />
-                      <div className="text-xs font-semibold text-[#0D1A30] dark:text-white">
-                        {pdpProduct.packSize || `1 ${pdpProduct.unit}`}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500">
-                        SKU: {pdpProduct.sku || pdpProduct.productId}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { idx: 0, label: 'Məhsul' },
-                    { idx: 1, label: 'Kateqoriya' },
-                    { idx: 2, label: 'Qablaşdırma' },
-                  ].map((thumb) => (
-                    <button
-                      key={thumb.idx}
-                      type="button"
-                      onClick={() => setPdpActiveImageIdx(thumb.idx)}
-                      className={`py-2 px-2 rounded-md border text-xs font-semibold cursor-pointer ${
-                        pdpActiveImageIdx === thumb.idx
-                          ? 'border-[#165DFF] bg-blue-50 dark:bg-blue-950/50 text-[#165DFF]'
-                          : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {thumb.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="lg:col-span-7 space-y-5">
-                <div className="space-y-1.5 pr-8">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    {pdpProduct.category}
-                    {pdpProduct.subCategory ? ` · ${pdpProduct.subCategory}` : ''}
-                    {pdpProduct.brand ? ` · ${pdpProduct.brand}` : ''}
-                  </div>
-                  <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#0D1A30] dark:text-white leading-snug">
-                    {pdpProduct.name}
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-mono">
-                    <span>SKU: {pdpProduct.sku || pdpProduct.productId}</span>
-                    <span>·</span>
-                    <span
-                      className={
-                        pdpProduct.inStock
-                          ? 'text-emerald-700 dark:text-emerald-400 font-sans font-semibold'
-                          : 'text-slate-500 font-sans'
-                      }
-                    >
-                      {pdpProduct.inStock
-                        ? `Anbarda var (${pdpProduct.stockQuantity} ${pdpProduct.unit})`
-                        : 'Hazırda bitib'}
-                    </span>
-                  </div>
-                </div>
-
-                {pdpProduct.description ? (
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {pdpProduct.description}
-                  </p>
-                ) : null}
-
-                <div className="rounded-md border border-slate-200 dark:border-slate-800 overflow-hidden">
-                  <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-[#0D1A30] dark:text-slate-200 flex items-center justify-between">
-                    <span>Topdan Alışlar Üçün Pilləli Qiymət Cədvəli</span>
-                    <span className="text-[11px] font-normal text-slate-500">
-                      Sətrə klikləyin
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-800">
-                    {pdpTiers.map((tier) => {
-                      const isActive = pdpActiveTier?.unitPrice === tier.unitPrice;
-                      return (
-                        <button
-                          key={tier.rangeLabel}
-                          type="button"
-                          onClick={() => {
-                            const maxStock = Math.max(
-                              1,
-                              Math.floor(pdpProduct.stockQuantity)
-                            );
-                            setPdpQty(Math.min(maxStock, tier.minQty));
-                          }}
-                          className={`p-3 text-left transition-colors cursor-pointer ${
-                            isActive
-                              ? 'bg-blue-50 dark:bg-blue-950/60'
-                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                          }`}
-                        >
-                          <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                            {tier.rangeLabel}
-                          </div>
-                          <div className="text-sm sm:text-base font-extrabold font-mono tabular-nums text-[#0D1A30] dark:text-white mt-0.5">
-                            {formatMoney(tier.unitPrice)}
-                          </div>
-                          {tier.savingsPercent > 0 ? (
-                            <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                              -{tier.savingsPercent}% qənaət
-                            </div>
-                          ) : (
-                            <div className="text-[11px] text-slate-400">
-                              Standart vahid
-                            </div>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {pdpProduct.inStock ? (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="inline-flex items-center border border-slate-300 dark:border-slate-700 rounded-md bg-[#F6F7F9] dark:bg-slate-900">
-                      <button
-                        type="button"
-                        onClick={() => setPdpQty((q) => Math.max(1, q - 1))}
-                        className="p-2.5 text-slate-700 dark:text-slate-200 cursor-pointer"
-                      >
-                        <Minus className="w-4 h-4" />
-                      </button>
-                      <input
-                        type="number"
-                        min={1}
-                        max={Math.max(1, Math.floor(pdpProduct.stockQuantity))}
-                        value={pdpQty}
-                        onChange={(e) => {
-                          const parsed = Math.max(1, Math.floor(Number(e.target.value) || 1));
-                          setPdpQty(
-                            Math.min(
-                              Math.max(1, Math.floor(pdpProduct.stockQuantity)),
-                              parsed
-                            )
-                          );
-                        }}
-                        className="w-14 text-center text-sm font-mono font-bold bg-transparent focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPdpQty((q) =>
-                            Math.min(
-                              Math.max(1, Math.floor(pdpProduct.stockQuantity)),
-                              q + 1
-                            )
-                          )
-                        }
-                        className="p-2.5 text-slate-700 dark:text-slate-200 cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        addToCart(pdpProduct, pdpQty);
-                        setPdpProduct(null);
-                      }}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-md bg-[#165DFF] hover:bg-[#124ED8] text-white text-sm font-semibold cursor-pointer"
-                    >
-                      <ShoppingBag className="w-4 h-4" />
-                      <span>
-                        Səbətə at (
-                        {formatMoney((pdpActiveTier?.unitPrice ?? pdpProduct.salePrice) * pdpQty)}
-                        )
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => toggleWishlist(pdpProduct)}
-                      className="p-3 rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      aria-label="Seçilmişlərə at"
-                    >
-                      <Heart
-                        className={`w-4 h-4 ${
-                          wishlistIds.includes(pdpProduct.id)
-                            ? 'text-rose-500 fill-rose-500'
-                            : ''
-                        }`}
-                      />
-                    </button>
-                  </div>
-                ) : null}
-
-                <div className="border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
-                  <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-[#0D1A30] dark:text-slate-200">
-                    Texniki Xüsusiyyətlər
-                  </div>
-                  <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                    {[
-                      { label: 'Brend', value: pdpProduct.brand || '—' },
-                      {
-                        label: 'Ölçü',
-                        value: pdpProduct.dimensions || 'Standart format',
-                      },
-                      { label: 'Rəng', value: pdpProduct.color || 'Standart' },
-                      {
-                        label: 'Qablaşdırma sayı',
-                        value: pdpProduct.packSize || `1 ${pdpProduct.unit}`,
-                      },
-                      {
-                        label: 'İstehsalçı ölkə',
-                        value: pdpProduct.originCountry || '—',
-                      },
-                      {
-                        label: 'İstifadə sahəsi',
-                        value: formatUsageScopeLabel(pdpProduct.usageScope),
-                      },
-                    ].map((row) => (
-                      <div key={row.label} className="grid grid-cols-2 px-3.5 py-2">
-                        <dt className="text-slate-500 dark:text-slate-400">{row.label}</dt>
-                        <dd className="font-semibold text-[#0D1A30] dark:text-white">
-                          {row.value}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              </div>
-            </div>
-
-            {pdpRelatedProducts.length > 0 ? (
-              <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                <h3 className="font-display text-sm font-bold text-[#0D1A30] dark:text-white">
-                  Oxşar Məhsullar
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {pdpRelatedProducts.map((rel) => (
-                    <button
-                      key={rel.id}
-                      type="button"
-                      onClick={() => openPdp(rel)}
-                      className="text-left p-3 rounded-md border border-slate-200 dark:border-slate-800 hover:border-[#165DFF] bg-[#F6F7F9] dark:bg-slate-900/60 space-y-2 cursor-pointer"
-                    >
-                      <ProductThumb
-                        name={rel.name}
-                        category={rel.category}
-                        icon={rel.icon}
-                        imageUrl={rel.imageUrl}
-                        imageDataUrl={rel.imageDataUrl}
-                        sizeClassName="w-10 h-10 rounded-sm"
-                        imgClassName="w-7 h-7"
-                      />
-                      <div className="text-xs font-semibold text-[#0D1A30] dark:text-white line-clamp-2">
-                        {rel.name}
-                      </div>
-                      <div className="text-xs font-mono font-bold text-[#0D1A30] dark:text-blue-400">
-                        {formatMoney(rel.salePrice)}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {/* Product Compare Modal */}
-      {compareModalOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="absolute inset-0"
-            onClick={() => setCompareModalOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 w-full max-w-4xl max-h-[88vh] overflow-y-auto bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-md shadow-2xl p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-display text-lg font-bold text-[#0D1A30] dark:text-white">
-                  Məhsulların Müqayisəsi ({compareProducts.length}/4)
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Qiymət, topdan səviyyə və texniki xüsusiyyətlər üzrə qarşılaşdırma
-                </p>
-              </div>
               <button
                 type="button"
-                onClick={() => setCompareModalOpen(false)}
-                className="p-2 text-slate-500 hover:text-[#0D1A30] rounded-md cursor-pointer"
+                onClick={() => setPdpProduct(null)}
+                aria-label="Bağla"
+                className="p-2 text-slate-500 hover:text-[#0D1A30] dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 absolute right-4 top-4 z-20 cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
-            </div>
 
-            {compareProducts.length === 0 ? (
-              <div className="py-12 text-center space-y-2 text-xs text-slate-500">
-                <Scale className="w-8 h-8 text-slate-300 mx-auto" />
-                <p>Müqayisə etmək üçün məhsul kartlarındakı tərəzi ikonuna klikləyin.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800">
-                      <th className="py-2 pr-4 text-left text-slate-500 font-semibold w-36">
-                        Parametr
-                      </th>
-                      {compareProducts.map((p) => (
-                        <th key={p.id} className="py-2 px-3 text-left min-w-[160px]">
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="font-bold text-[#0D1A30] dark:text-white line-clamp-2">
-                              {p.name}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => toggleCompare(p)}
-                              className="text-slate-400 hover:text-red-500 shrink-0 cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
+              <motion.div
+                key={pdpProduct.id}
+                initial={shouldReduceMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: shouldReduceMotion ? 0.01 : 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="grid grid-cols-1 lg:grid-cols-12 gap-7"
+              >
+                <motion.div
+                  initial={shouldReduceMotion ? false : { opacity: 0, x: -10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: shouldReduceMotion ? 0.01 : 0.26, delay: shouldReduceMotion ? 0 : 0.04, ease: [0.16, 1, 0.3, 1] }}
+                  className="lg:col-span-5 space-y-3"
+                >
+                  <div className="h-64 sm:h-72 rounded-lg bg-[#F1F3F7] dark:bg-[#0B1322] border border-slate-200 dark:border-slate-800 overflow-hidden flex items-center justify-center">
+                    {pdpActiveImageIdx === 0 ? (
+                      (pdpProduct.imageDataUrl || pdpProduct.imageUrl) && !pdpCustomImgFailed ? (
+                        <img
+                          src={pdpProduct.imageDataUrl || pdpProduct.imageUrl}
+                          alt={pdpProduct.name}
+                          referrerPolicy="no-referrer"
+                          onError={() => setPdpCustomImgFailed(true)}
+                          className="w-full h-full object-contain p-3"
+                        />
+                      ) : (
+                        <ProductThumb
+                          name={pdpProduct.name}
+                          category={pdpProduct.category}
+                          icon={pdpProduct.icon}
+                          sizeClassName="w-40 h-40 border-0 bg-transparent shadow-none"
+                          imgClassName="w-32 h-32"
+                        />
+                      )
+                    ) : pdpActiveImageIdx === 1 ? (
+                      <img
+                        src={getStorefrontCategoryImage(
+                          pdpProduct.category,
+                          pdpProduct.name,
+                          pdpProduct.imageKey
+                        )}
+                        alt={pdpProduct.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="p-6 text-center space-y-2">
+                        <Package className="w-10 h-10 text-[#165DFF] mx-auto" />
+                        <div className="text-xs font-semibold text-[#0D1A30] dark:text-white">
+                          {pdpProduct.packSize || `1 ${pdpProduct.unit}`}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500">
+                          SKU: {pdpProduct.sku || pdpProduct.productId}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { idx: 0, label: 'Məhsul' },
+                      { idx: 1, label: 'Kateqoriya' },
+                      { idx: 2, label: 'Qablaşdırma' },
+                    ].map((thumb) => (
+                      <button
+                        key={thumb.idx}
+                        type="button"
+                        onClick={() => setPdpActiveImageIdx(thumb.idx)}
+                        className={`py-2 px-2 rounded-md border text-xs font-semibold cursor-pointer transition-colors ${
+                          pdpActiveImageIdx === thumb.idx
+                            ? 'border-[#165DFF] bg-blue-50 dark:bg-blue-950/50 text-[#165DFF]'
+                            : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300'
+                        }`}
+                      >
+                        {thumb.label}
+                      </button>
+                    ))}
+                  </div>
+                </motion.div>
+
+                <motion.div
+                  initial={shouldReduceMotion ? false : { opacity: 0, x: 10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: shouldReduceMotion ? 0.01 : 0.26, delay: shouldReduceMotion ? 0 : 0.07, ease: [0.16, 1, 0.3, 1] }}
+                  className="lg:col-span-7 space-y-5"
+                >
+                  <div className="space-y-1.5 pr-8">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {pdpProduct.category}
+                      {pdpProduct.subCategory ? ` · ${pdpProduct.subCategory}` : ''}
+                      {pdpProduct.brand ? ` · ${pdpProduct.brand}` : ''}
+                    </div>
+                    <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#0D1A30] dark:text-white leading-snug">
+                      {pdpProduct.name}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-mono">
+                      <span>SKU: {pdpProduct.sku || pdpProduct.productId}</span>
+                      <span>·</span>
+                      <span
+                        className={
+                          pdpProduct.inStock
+                            ? 'text-emerald-700 dark:text-emerald-400 font-sans font-semibold'
+                            : 'text-slate-500 font-sans'
+                        }
+                      >
+                        {pdpProduct.inStock ? 'Anbarda var' : 'Hazırda bitib'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {pdpProduct.description ? (
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {pdpProduct.description}
+                    </p>
+                  ) : null}
+
+                  {/* Architectural High-Contrast Price Showcase */}
+                  {(() => {
+                    const activeUnitPrice = pdpActiveTier?.unitPrice ?? pdpProduct.salePrice;
+                    const lineTotal = activeUnitPrice * pdpQty;
+                    const compareBase =
+                      typeof pdpProduct.compareAtPrice === 'number' &&
+                      pdpProduct.compareAtPrice > activeUnitPrice
+                        ? pdpProduct.compareAtPrice
+                        : pdpProduct.salePrice > activeUnitPrice
+                        ? pdpProduct.salePrice
+                        : 0;
+                    const totalSavings =
+                      compareBase > activeUnitPrice
+                        ? Math.round((compareBase - activeUnitPrice) * pdpQty * 100) / 100
+                        : 0;
+                    const discountPct =
+                      compareBase > activeUnitPrice
+                        ? Math.round(((compareBase - activeUnitPrice) / compareBase) * 100)
+                        : 0;
+
+                    return (
+                      <div className="rounded-lg overflow-hidden border border-[#172554]/15 dark:border-slate-700 shadow-sm">
+                        {/* Contrast Navy Price Ticket Header */}
+                        <div className="bg-[#172554] dark:bg-[#091224] text-white px-4 sm:px-5 py-4 flex flex-wrap items-end justify-between gap-4">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 text-[11px] font-medium text-blue-200/80">
+                              <span>
+                                {pdpActiveTier?.isDiscountedTier
+                                  ? pdpActiveTier.tierLabel
+                                  : 'Cari vahid qiymət'}
+                              </span>
+                              {discountPct > 0 ? (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono font-bold text-[#FF977D]">
+                                    -{discountPct}% endirim
+                                  </span>
+                                </>
+                              ) : null}
+                            </div>
+
+                            <div className="flex items-baseline gap-2.5">
+                              <motion.span
+                                key={activeUnitPrice}
+                                initial={shouldReduceMotion ? false : { opacity: 0, y: -4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                                className="text-2xl sm:text-[30px] font-extrabold font-mono tabular-nums tracking-tight text-white leading-none"
+                              >
+                                {formatMoney(activeUnitPrice)}
+                              </motion.span>
+                              <span className="text-xs font-medium text-blue-200/75">
+                                / {pdpProduct.unit}
+                              </span>
+                              {compareBase > activeUnitPrice ? (
+                                <span className="text-xs sm:text-sm font-mono tabular-nums text-blue-200/55 line-through">
+                                  {formatMoney(compareBase)}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    <tr>
-                      <td className="py-2.5 pr-4 text-slate-500">Pərakəndə qiymət</td>
-                      {compareProducts.map((p) => (
-                        <td key={p.id} className="py-2.5 px-3 font-mono font-bold">
-                          {formatMoney(p.salePrice)}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 pr-4 text-slate-500">Topdan (10+ ədəd)</td>
-                      {compareProducts.map((p) => (
-                        <td
-                          key={p.id}
-                          className="py-2.5 px-3 font-mono font-semibold text-[#165DFF]"
-                        >
-                          {formatMoney(resolveTieredUnitPrice(p, 10).unitPrice)}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 pr-4 text-slate-500">Korporativ (50+ ədəd)</td>
-                      {compareProducts.map((p) => (
-                        <td
-                          key={p.id}
-                          className="py-2.5 px-3 font-mono font-semibold text-emerald-700 dark:text-emerald-400"
-                        >
-                          {formatMoney(resolveTieredUnitPrice(p, 50).unitPrice)}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 pr-4 text-slate-500">Brend</td>
-                      {compareProducts.map((p) => (
-                        <td key={p.id} className="py-2.5 px-3">
-                          {p.brand || '—'}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 pr-4 text-slate-500">Stok mövcudluğu</td>
-                      {compareProducts.map((p) => (
-                        <td key={p.id} className="py-2.5 px-3">
-                          {p.inStock ? `${p.stockQuantity} ${p.unit}` : 'Bitib'}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 pr-4 text-slate-500">Ölçü / Qablaşdırma</td>
-                      {compareProducts.map((p) => (
-                        <td key={p.id} className="py-2.5 px-3">
-                          {[p.dimensions, p.packSize].filter(Boolean).join(' · ') || '—'}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 pr-4 text-slate-500">Əməliyyat</td>
-                      {compareProducts.map((p) => (
-                        <td key={p.id} className="py-2.5 px-3">
-                          {p.inStock ? (
-                            <button
-                              type="button"
-                              onClick={() => addToCart(p, 1)}
-                              className="px-3 py-1.5 rounded-sm bg-[#0D1A30] text-white text-xs font-semibold cursor-pointer"
+
+                          <div className="text-left sm:text-right space-y-0.5">
+                            <div className="text-[11px] font-medium text-blue-200/80 tabular-nums">
+                              {pdpQty} {pdpProduct.unit} üzrə cəm
+                            </div>
+                            <motion.div
+                              key={lineTotal}
+                              initial={shouldReduceMotion ? false : { opacity: 0.65, scale: 0.97 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              transition={{ duration: 0.15 }}
+                              className="text-lg sm:text-xl font-extrabold font-mono tabular-nums text-[#FF977D] leading-tight"
                             >
-                              Səbətə at
-                            </button>
-                          ) : null}
-                        </td>
+                              {formatMoney(lineTotal)}
+                            </motion.div>
+                            {totalSavings > 0 ? (
+                              <div className="text-[11px] font-medium text-emerald-300 tabular-nums">
+                                Qənaət: {formatMoney(totalSavings)}
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {/* Interactive Segmented Tier Selector */}
+                        <div className="bg-[#F4F6FA] dark:bg-slate-900/95 p-3 space-y-2 border-t border-white/10">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-bold text-[#172554] dark:text-slate-200">
+                              Topdan Tarif Pillələri
+                            </span>
+                            <span className="text-slate-500 dark:text-slate-400">
+                              Sətrə klikləyin
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            {pdpTiers.map((tier) => {
+                              const isActive = pdpActiveTier?.unitPrice === tier.unitPrice;
+                              return (
+                                <button
+                                  key={tier.rangeLabel}
+                                  type="button"
+                                  onClick={() => {
+                                    const maxStock = Math.max(
+                                      1,
+                                      Math.floor(pdpProduct.stockQuantity)
+                                    );
+                                    setPdpQty(Math.min(maxStock, tier.minQty));
+                                  }}
+                                  className={`p-2.5 rounded-md text-left transition-all duration-150 cursor-pointer ${
+                                    isActive
+                                      ? 'bg-white dark:bg-[#13203B] ring-2 ring-[#E14D2A] shadow-sm'
+                                      : 'bg-white/70 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 hover:border-[#172554]/40 dark:hover:border-slate-600'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                    <span className="truncate">{tier.rangeLabel}</span>
+                                    {isActive ? (
+                                      <Check className="w-3.5 h-3.5 text-[#E14D2A] shrink-0" />
+                                    ) : null}
+                                  </div>
+                                  <div className="text-sm sm:text-base font-extrabold font-mono tabular-nums text-[#172554] dark:text-white mt-1">
+                                    {formatMoney(tier.unitPrice)}
+                                  </div>
+                                  {tier.savingsPercent > 0 ? (
+                                    <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 tabular-nums">
+                                      -{tier.savingsPercent}% qənaət
+                                    </div>
+                                  ) : (
+                                    <div className="text-[11px] text-slate-400 mt-0.5">
+                                      Standart tarif
+                                    </div>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {pdpProduct.inStock ? (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="inline-flex items-center border border-slate-300 dark:border-slate-700 rounded-md bg-[#F6F7F9] dark:bg-slate-900">
+                        <button
+                          type="button"
+                          onClick={() => setPdpQty((q) => Math.max(1, q - 1))}
+                          className="p-2.5 text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          <Minus className="w-4 h-4" />
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={Math.max(1, Math.floor(pdpProduct.stockQuantity))}
+                          value={pdpQty}
+                          onChange={(e) => {
+                            const parsed = Math.max(1, Math.floor(Number(e.target.value) || 1));
+                            setPdpQty(
+                              Math.min(
+                                Math.max(1, Math.floor(pdpProduct.stockQuantity)),
+                                parsed
+                              )
+                            );
+                          }}
+                          className="w-14 text-center text-sm font-mono font-bold bg-transparent focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPdpQty((q) =>
+                              Math.min(
+                                Math.max(1, Math.floor(pdpProduct.stockQuantity)),
+                                q + 1
+                              )
+                            )
+                          }
+                          className="p-2.5 text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          addToCart(pdpProduct, pdpQty);
+                          setPdpProduct(null);
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-md bg-[#E14D2A] hover:bg-[#C73E1E] text-white text-sm font-semibold cursor-pointer transition-colors"
+                      >
+                        <ShoppingBag className="w-4 h-4" />
+                        <span>
+                          Səbətə at (
+                          {formatMoney((pdpActiveTier?.unitPrice ?? pdpProduct.salePrice) * pdpQty)}
+                          )
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleWishlist(pdpProduct)}
+                        className="p-3 rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        aria-label="Seçilmişlərə at"
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${
+                            wishlistIds.includes(pdpProduct.id)
+                              ? 'text-rose-500 fill-rose-500'
+                              : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  ) : null}
+
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+                    <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-[#0D1A30] dark:text-slate-200">
+                      Texniki Xüsusiyyətlər
+                    </div>
+                    <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                      {[
+                        { label: 'Brend', value: pdpProduct.brand || '—' },
+                        {
+                          label: 'Ölçü',
+                          value: pdpProduct.dimensions || 'Standart format',
+                        },
+                        { label: 'Rəng', value: pdpProduct.color || 'Standart' },
+                        {
+                          label: 'Qablaşdırma sayı',
+                          value: pdpProduct.packSize || `1 ${pdpProduct.unit}`,
+                        },
+                        {
+                          label: 'İstehsalçı ölkə',
+                          value: pdpProduct.originCountry || '—',
+                        },
+                        {
+                          label: 'İstifadə sahəsi',
+                          value: formatUsageScopeLabel(pdpProduct.usageScope),
+                        },
+                      ].map((row) => (
+                        <div key={row.label} className="grid grid-cols-2 px-3.5 py-2">
+                          <dt className="text-slate-500 dark:text-slate-400">{row.label}</dt>
+                          <dd className="font-semibold text-[#0D1A30] dark:text-white">
+                            {row.value}
+                          </dd>
+                        </div>
                       ))}
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      ) : null}
+                    </dl>
+                  </div>
+                </motion.div>
+              </motion.div>
+
+              {pdpRelatedProducts.length > 0 ? (
+                <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                  <h3 className="font-display text-sm font-bold text-[#0D1A30] dark:text-white">
+                    Oxşar Məhsullar
+                  </h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {pdpRelatedProducts.map((rel) => (
+                      <button
+                        key={rel.id}
+                        type="button"
+                        onClick={() => openPdp(rel)}
+                        className="text-left p-3 rounded-md border border-slate-200 dark:border-slate-800 hover:border-[#165DFF] bg-[#F6F7F9] dark:bg-slate-900/60 space-y-2 cursor-pointer transition-colors"
+                      >
+                        <ProductThumb
+                          name={rel.name}
+                          category={rel.category}
+                          icon={rel.icon}
+                          imageUrl={rel.imageUrl}
+                          imageDataUrl={rel.imageDataUrl}
+                          sizeClassName="w-10 h-10 rounded-sm"
+                          imgClassName="w-7 h-7"
+                        />
+                        <div className="text-xs font-semibold text-[#0D1A30] dark:text-white line-clamp-2">
+                          {rel.name}
+                        </div>
+                        <div className="text-xs font-mono font-bold text-[#0D1A30] dark:text-blue-400">
+                          {formatMoney(rel.salePrice)}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </motion.div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       {/* Slide-Over Cart / Checkout / Wishlist Drawer */}
       {drawerOpen ? (

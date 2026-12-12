@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
@@ -572,12 +573,16 @@ async function startServer(): Promise<void> {
     res.status(404).json({ error: 'API marşrutu tapılmadı.' });
   });
 
+  const httpServer = http.createServer(app);
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
+        ws: { server: httpServer },
+        hmr: hmrDisabled ? false : { server: httpServer },
       },
       appType: 'spa',
     });
@@ -590,7 +595,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
   });
 }

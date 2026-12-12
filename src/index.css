@@ -2,8 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Inter", "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --font-sans: "Inter", "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-catalog-arial: Arial, "Arimo", "Noto Sans", Helvetica, sans-serif;
 }
@@ -25,7 +25,7 @@
 
   .font-display {
     font-family: var(--font-display);
-    letter-spacing: -0.025em;
+    letter-spacing: -0.02em;
   }
 
   .font-catalog-arial {
@@ -43,6 +43,109 @@
   textarea {
     transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
   }
+}
+
+@keyframes brand-frame-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.82) rotate(-6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes brand-m-draw {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0.2;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes brand-nib-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-9px) scale(0.8);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(1.5px) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes brand-wordmark-enter {
+  0% {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes brand-ink-glide {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.3;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes brand-sheen-pass {
+  0% {
+    opacity: 0;
+    transform: translateX(-44px);
+  }
+  35% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(46px);
+  }
+}
+
+.animate-brand-frame {
+  animation: brand-frame-enter 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-brand-m {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: brand-m-draw 0.62s cubic-bezier(0.25, 1, 0.5, 1) 0.16s forwards;
+}
+
+.animate-brand-nib {
+  animation: brand-nib-drop 0.52s cubic-bezier(0.22, 1.28, 0.36, 1) 0.44s both;
+}
+
+.animate-brand-wordmark {
+  animation: brand-wordmark-enter 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.18s both;
+}
+
+.animate-brand-ink {
+  transform-origin: left center;
+  animation: brand-ink-glide 0.58s cubic-bezier(0.16, 1, 0.3, 1) 0.42s both;
+}
+
+.animate-brand-sheen {
+  animation: brand-sheen-pass 0.72s cubic-bezier(0.16, 1, 0.3, 1) 0.78s both;
 }
 
 @media (prefers-reduced-motion: reduce) {

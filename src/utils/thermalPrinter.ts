@@ -359,7 +359,7 @@ export async function renderReceiptToCanvas(
   const smallStep = Math.max(16, (is58mm ? 20 : 25) + scaleDelta);
 
   const fontFamily = '"JetBrains Mono", "Courier New", monospace';
-  const sansFamily = '"Plus Jakarta Sans", Arial, sans-serif';
+  const sansFamily = 'Inter, "Noto Sans", Arial, sans-serif';
 
   const logoImg =
     s.showLogo && s.logoDataUrl
