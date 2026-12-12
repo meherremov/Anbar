@@ -1168,11 +1168,11 @@ function MainApp() {
                 ? data.userNoticeHighlight.trim()
                 : DEFAULT_STOREFRONT_META.userNoticeHighlight,
             userNoticeCtaLabel:
-              typeof data.userNoticeCtaLabel === 'string' && data.userNoticeCtaLabel.trim()
+              typeof data.userNoticeCtaLabel === 'string'
                 ? data.userNoticeCtaLabel.trim()
                 : DEFAULT_STOREFRONT_META.userNoticeCtaLabel,
             userNoticeCtaTarget:
-              typeof data.userNoticeCtaTarget === 'string' && data.userNoticeCtaTarget.trim()
+              typeof data.userNoticeCtaTarget === 'string'
                 ? data.userNoticeCtaTarget.trim()
                 : DEFAULT_STOREFRONT_META.userNoticeCtaTarget,
             userNoticeRevision:
@@ -1685,7 +1685,7 @@ function MainApp() {
         overrides.userNoticeCtaLabel ??
         cur.userNoticeCtaLabel ??
         DEFAULT_STOREFRONT_META.userNoticeCtaLabel ??
-        'Endirimlərə Bax'
+        ''
       )
         .trim()
         .slice(0, STOREFRONT_LIMITS.USER_NOTICE_CTA_LABEL_MAX);
@@ -1693,7 +1693,7 @@ function MainApp() {
         overrides.userNoticeCtaTarget ??
         cur.userNoticeCtaTarget ??
         DEFAULT_STOREFRONT_META.userNoticeCtaTarget ??
-        'discounts'
+        ''
       )
         .trim()
         .slice(0, STOREFRONT_LIMITS.USER_NOTICE_CTA_TARGET_MAX);

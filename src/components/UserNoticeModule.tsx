@@ -57,8 +57,8 @@ const NOTICE_PRESETS: NoticePreset[] = [
       'Yeni il münasibətilə bütün məktəb, ofis və hədiyyəlik dəftərxana məhsullarına xüsusi bayram endirimləri tətbiq olundu. Seçiminizi elə indi edin!',
     highlight:
       'Seçilmiş məhsullarda xüsusi bayram endirimləri və topdan korporativ tariflər sizi gözləyir',
-    ctaLabel: 'Endirimlərə Bax',
-    ctaTarget: 'discounts',
+    ctaLabel: '',
+    ctaTarget: '',
   },
   {
     id: 'school',
@@ -69,8 +69,8 @@ const NOTICE_PRESETS: NoticePreset[] = [
       'Çantalar, dəftərlər, rəsm və yazı alətləri bir arada — pərakəndə və sinif sifarişləri üçün əlverişli qiymətlərlə.',
     highlight:
       '10+ ədəd toplu sifarişlərdə avtomatik topdan endirim və Bakı daxili sürətli çatdırılma',
-    ctaLabel: 'Kataloqa Keç',
-    ctaTarget: 'catalog',
+    ctaLabel: '',
+    ctaTarget: '',
   },
   {
     id: 'b2b',
@@ -81,8 +81,8 @@ const NOTICE_PRESETS: NoticePreset[] = [
       'VÖEN ilə qeydiyyatsız sifariş rəsmiləşdirmə, elektron qaimə-faktura və aylıq təchizat paketlərində sərfəli qiymətlər.',
     highlight:
       '100 ₼-dan yuxarı sifarişlərdə Bakı daxili pulsuz kuryer və 50+ ədəddə korporativ tarif',
-    ctaLabel: 'Endirimlərə Bax',
-    ctaTarget: 'discounts',
+    ctaLabel: '',
+    ctaTarget: '',
   },
 ];
 
@@ -120,15 +120,12 @@ export function UserNoticeModule({
       DEFAULT_STOREFRONT_META.userNoticeHighlight ??
       ''
   );
-  const [ctaLabel, setCtaLabel] = useState<string>(
-    storefrontMeta.userNoticeCtaLabel ||
-      DEFAULT_STOREFRONT_META.userNoticeCtaLabel ||
-      'Endirimlərə Bax'
-  );
+  const [ctaLabel, setCtaLabel] = useState<string>(() => {
+    const raw = (storefrontMeta.userNoticeCtaLabel ?? '').trim();
+    return raw.toLowerCase() === 'endirimlərə bax' ? '' : raw;
+  });
   const [ctaTarget, setCtaTarget] = useState<string>(
-    storefrontMeta.userNoticeCtaTarget ||
-      DEFAULT_STOREFRONT_META.userNoticeCtaTarget ||
-      'discounts'
+    storefrontMeta.userNoticeCtaTarget || ''
   );
   const [republishForAll, setRepublishForAll] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -158,16 +155,9 @@ export function UserNoticeModule({
         DEFAULT_STOREFRONT_META.userNoticeHighlight ??
         ''
     );
-    setCtaLabel(
-      storefrontMeta.userNoticeCtaLabel ||
-        DEFAULT_STOREFRONT_META.userNoticeCtaLabel ||
-        'Endirimlərə Bax'
-    );
-    setCtaTarget(
-      storefrontMeta.userNoticeCtaTarget ||
-        DEFAULT_STOREFRONT_META.userNoticeCtaTarget ||
-        'discounts'
-    );
+    const nextCta = (storefrontMeta.userNoticeCtaLabel ?? '').trim();
+    setCtaLabel(nextCta.toLowerCase() === 'endirimlərə bax' ? '' : nextCta);
+    setCtaTarget(storefrontMeta.userNoticeCtaTarget || '');
   }, [storefrontMeta]);
 
   const allCategoryChoices = Array.from(
@@ -210,9 +200,9 @@ export function UserNoticeModule({
         userNoticeCtaLabel: ctaLabel
           .trim()
           .slice(0, STOREFRONT_LIMITS.USER_NOTICE_CTA_LABEL_MAX),
-        userNoticeCtaTarget:
-          ctaTarget.trim().slice(0, STOREFRONT_LIMITS.USER_NOTICE_CTA_TARGET_MAX) ||
-          'discounts',
+        userNoticeCtaTarget: ctaTarget
+          .trim()
+          .slice(0, STOREFRONT_LIMITS.USER_NOTICE_CTA_TARGET_MAX),
         userNoticeRevision: nextRevision,
       });
       setSavedNotice(true);
@@ -348,7 +338,7 @@ export function UserNoticeModule({
                 maxLength={STOREFRONT_LIMITS.USER_NOTICE_CTA_LABEL_MAX}
                 value={ctaLabel}
                 onChange={(e) => setCtaLabel(e.target.value)}
-                placeholder="Endirimlərə Bax"
+                placeholder="Opsional (boş buraxın)"
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#165DFF]"
               />
             </div>

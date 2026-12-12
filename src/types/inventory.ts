@@ -867,8 +867,8 @@ export const DEFAULT_STOREFRONT_META: Omit<StorefrontMeta, 'ownerId'> = {
     'Yeni il münasibətilə bütün məktəb, ofis və hədiyyəlik dəftərxana məhsullarına xüsusi endirim kampaniyası başladı. Seçiminizi elə indi edin!',
   userNoticeHighlight:
     'Seçilmiş məhsullarda xüsusi bayram endirimləri və topdan korporativ tariflər sizi gözləyir',
-  userNoticeCtaLabel: 'Endirimlərə Bax',
-  userNoticeCtaTarget: 'discounts',
+  userNoticeCtaLabel: '',
+  userNoticeCtaTarget: '',
   userNoticeRevision: 1,
 };
 

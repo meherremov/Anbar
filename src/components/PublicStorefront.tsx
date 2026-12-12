@@ -580,11 +580,11 @@ export function PublicStorefront({
               ? data.userNoticeHighlight.trim()
               : DEFAULT_STOREFRONT_META.userNoticeHighlight,
           userNoticeCtaLabel:
-            typeof data.userNoticeCtaLabel === 'string' && data.userNoticeCtaLabel.trim()
+            typeof data.userNoticeCtaLabel === 'string'
               ? data.userNoticeCtaLabel.trim()
               : DEFAULT_STOREFRONT_META.userNoticeCtaLabel,
           userNoticeCtaTarget:
-            typeof data.userNoticeCtaTarget === 'string' && data.userNoticeCtaTarget.trim()
+            typeof data.userNoticeCtaTarget === 'string'
               ? data.userNoticeCtaTarget.trim()
               : DEFAULT_STOREFRONT_META.userNoticeCtaTarget,
           userNoticeRevision:
@@ -4235,11 +4235,11 @@ export function PublicStorefront({
           ctaLabel:
             meta.userNoticeCtaLabel ??
             DEFAULT_STOREFRONT_META.userNoticeCtaLabel ??
-            'Endirimlərə Bax',
+            '',
           ctaTarget:
             meta.userNoticeCtaTarget ??
             DEFAULT_STOREFRONT_META.userNoticeCtaTarget ??
-            'discounts',
+            '',
           newYearAtmosphere: newYearEnabled,
         }}
         onAction={handleWelcomeNoticeAction}

@@ -32,7 +32,8 @@ export function StorefrontNoticeCard({
     content.title.trim() || 'Yeni İliniz Mübarək! Bayram Endirimləri Başladı';
   const messageText = content.message.trim();
   const highlightText = content.highlight.trim();
-  const ctaText = content.ctaLabel.trim() || 'Endirimlərə Bax';
+  const rawCta = content.ctaLabel.trim();
+  const ctaText = rawCta.toLowerCase() === 'endirimlərə bax' ? '' : rawCta;
 
   return (
     <div className="relative w-full overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-[#0F172A] shadow-2xl shadow-slate-950/25">
@@ -146,30 +147,48 @@ export function StorefrontNoticeCard({
           </div>
         ) : null}
 
-        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-1">
-          {onClose ? (
+        {ctaText ? (
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-1">
+            {onClose ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#0D1A30] dark:hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Bağla
+              </button>
+            ) : (
+              <span className="text-[11px] font-medium text-slate-400">
+                İlk girişdə ziyarətçiyə görünür
+              </span>
+            )}
+
             <button
               type="button"
-              onClick={onClose}
-              className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#0D1A30] dark:hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+              onClick={onAction}
+              className="group inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#E14D2A] hover:bg-[#C93E1D] px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E14D2A] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0F172A] cursor-pointer"
             >
-              Bağla
+              <span>{ctaText}</span>
+              <ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" />
             </button>
-          ) : (
-            <span className="text-[11px] font-medium text-slate-400">
-              İlk girişdə ziyarətçiyə görünür
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={onAction}
-            className="group inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#E14D2A] hover:bg-[#C93E1D] px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E14D2A] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0F172A] cursor-pointer"
-          >
-            <span>{ctaText}</span>
-            <ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" />
-          </button>
-        </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-end pt-1">
+            {onClose ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#172554] hover:bg-[#1E3A8A] dark:bg-[#165DFF] dark:hover:bg-[#2B6EFF] px-6 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#165DFF] cursor-pointer"
+              >
+                Bağla
+              </button>
+            ) : (
+              <span className="text-[11px] font-medium text-slate-400">
+                İlk girişdə ziyarətçiyə görünür
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
