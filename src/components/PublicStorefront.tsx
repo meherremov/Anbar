@@ -81,8 +81,10 @@ import type { AppTheme } from '../utils/theme';
 import { normalizePromoCodeInput } from './CampaignsModule';
 import type { ServerAuthSession } from './AuthScreen';
 import { CustomerAuthModal } from './CustomerAuthModal';
+import { NewYearSnowOverlay } from './NewYearSnowOverlay';
 import { ProductThumb } from './ProductThumb';
 import { StorefrontBrandLogo } from './StorefrontBrandLogo';
+import { StorefrontWelcomeNoticeModal } from './StorefrontWelcomeNoticeModal';
 
 interface PublicStorefrontProps {
   theme: AppTheme;
@@ -132,6 +134,7 @@ type CheckoutStep = 'cart' | 'checkout';
 
 const CART_STORAGE_KEY = 'mektebli_sayt_cart_v2';
 const WISHLIST_STORAGE_KEY = 'mektebli_sayt_wishlist_v1';
+const USER_NOTICE_SEEN_KEY = 'mektebli_sayt_user_notice_seen_rev';
 const HOME_PRODUCT_PREVIEW_COUNT = 6;
 const CATALOG_LOAD_STEP = 12;
 
@@ -205,6 +208,8 @@ export function PublicStorefront({
     ...DEFAULT_STOREFRONT_META,
     ownerId: '',
   });
+  const [metaLoaded, setMetaLoaded] = useState<boolean>(false);
+  const [welcomeNoticeOpen, setWelcomeNoticeOpen] = useState<boolean>(false);
   const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
@@ -475,6 +480,7 @@ export function PublicStorefront({
       (snap) => {
         if (!snap.exists()) {
           setMeta({ ...DEFAULT_STOREFRONT_META, ownerId: '' });
+          setMetaLoaded(true);
           return;
         }
         const data = snap.data();
@@ -549,14 +555,54 @@ export function PublicStorefront({
             typeof data.promoBannerText === 'string' ? data.promoBannerText.trim() : '',
           promoBannerLink:
             typeof data.promoBannerLink === 'string' ? data.promoBannerLink.trim() : '',
+          newYearThemeEnabled:
+            typeof data.newYearThemeEnabled === 'boolean'
+              ? data.newYearThemeEnabled
+              : true,
+          userNoticeEnabled:
+            typeof data.userNoticeEnabled === 'boolean'
+              ? data.userNoticeEnabled
+              : true,
+          userNoticeBadge:
+            typeof data.userNoticeBadge === 'string' && data.userNoticeBadge.trim()
+              ? data.userNoticeBadge.trim()
+              : DEFAULT_STOREFRONT_META.userNoticeBadge,
+          userNoticeTitle:
+            typeof data.userNoticeTitle === 'string' && data.userNoticeTitle.trim()
+              ? data.userNoticeTitle.trim()
+              : DEFAULT_STOREFRONT_META.userNoticeTitle,
+          userNoticeMessage:
+            typeof data.userNoticeMessage === 'string'
+              ? data.userNoticeMessage.trim()
+              : DEFAULT_STOREFRONT_META.userNoticeMessage,
+          userNoticeHighlight:
+            typeof data.userNoticeHighlight === 'string'
+              ? data.userNoticeHighlight.trim()
+              : DEFAULT_STOREFRONT_META.userNoticeHighlight,
+          userNoticeCtaLabel:
+            typeof data.userNoticeCtaLabel === 'string' && data.userNoticeCtaLabel.trim()
+              ? data.userNoticeCtaLabel.trim()
+              : DEFAULT_STOREFRONT_META.userNoticeCtaLabel,
+          userNoticeCtaTarget:
+            typeof data.userNoticeCtaTarget === 'string' && data.userNoticeCtaTarget.trim()
+              ? data.userNoticeCtaTarget.trim()
+              : DEFAULT_STOREFRONT_META.userNoticeCtaTarget,
+          userNoticeRevision:
+            typeof data.userNoticeRevision === 'number' &&
+            Number.isInteger(data.userNoticeRevision) &&
+            data.userNoticeRevision >= 1
+              ? data.userNoticeRevision
+              : DEFAULT_STOREFRONT_META.userNoticeRevision,
           ownerId: typeof data.ownerId === 'string' ? data.ownerId : '',
           ownerEmail:
             typeof data.ownerEmail === 'string' ? data.ownerEmail.toLowerCase() : '',
           updatedAt: data.updatedAt || null,
         });
+        setMetaLoaded(true);
       },
       (err) => {
         console.error('Storefront meta load error:', err);
+        setMetaLoaded(true);
       }
     );
 
@@ -565,6 +611,41 @@ export function PublicStorefront({
       unsubMeta();
     };
   }, []);
+
+  const currentNoticeRevision =
+    typeof meta.userNoticeRevision === 'number' && meta.userNoticeRevision >= 1
+      ? meta.userNoticeRevision
+      : 1;
+
+  useEffect(() => {
+    if (!metaLoaded) return;
+    if (meta.userNoticeEnabled === false) {
+      setWelcomeNoticeOpen(false);
+      return;
+    }
+    const hasTitle = Boolean(
+      (meta.userNoticeTitle ?? DEFAULT_STOREFRONT_META.userNoticeTitle ?? '').trim()
+    );
+    if (!hasTitle) return;
+
+    let seenRev = '';
+    try {
+      seenRev = window.localStorage.getItem(USER_NOTICE_SEEN_KEY) || '';
+    } catch {
+      seenRev = '';
+    }
+    if (seenRev === String(currentNoticeRevision)) return;
+
+    const timer = window.setTimeout(() => {
+      setWelcomeNoticeOpen(true);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [
+    metaLoaded,
+    meta.userNoticeEnabled,
+    meta.userNoticeTitle,
+    currentNoticeRevision,
+  ]);
 
   const storefrontProducts = useMemo(() => {
     const targetEmail = STOREFRONT_OWNER_EMAIL.toLowerCase();
@@ -1137,6 +1218,52 @@ export function PublicStorefront({
     document.getElementById('kataloq')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const markWelcomeNoticeSeen = () => {
+    try {
+      window.localStorage.setItem(
+        USER_NOTICE_SEEN_KEY,
+        String(currentNoticeRevision)
+      );
+    } catch {
+      // Ignore storage failures
+    }
+  };
+
+  const handleCloseWelcomeNotice = () => {
+    markWelcomeNoticeSeen();
+    setWelcomeNoticeOpen(false);
+  };
+
+  const handleWelcomeNoticeAction = () => {
+    markWelcomeNoticeSeen();
+    setWelcomeNoticeOpen(false);
+    const target = (
+      meta.userNoticeCtaTarget ||
+      DEFAULT_STOREFRONT_META.userNoticeCtaTarget ||
+      'discounts'
+    ).trim();
+    const lowered = target.toLowerCase();
+    if (!target || lowered === 'discounts') {
+      setShowcaseTab('discounts');
+      document
+        .getElementById('kataloq')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (lowered === 'catalog' || lowered === 'all') {
+      setShowcaseTab('all');
+      document
+        .getElementById('kataloq')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (/^https?:\/\//i.test(target) || target.startsWith('/')) {
+      window.location.assign(target);
+      return;
+    }
+    jumpToBannerCategory(target);
+  };
+
   const handleApplyPromo = async () => {
     setPromoError(null);
     const clean = normalizePromoCodeInput(promoInput);
@@ -1484,10 +1611,13 @@ export function PublicStorefront({
     [pdpProduct, pdpQty]
   );
 
+  const newYearEnabled = meta.newYearThemeEnabled !== false;
+
   return (
     <div
       className={`min-h-screen ${canvasBgClass} text-[#0D1A30] dark:text-slate-100 flex flex-col transition-colors`}
     >
+      <NewYearSnowOverlay enabled={newYearEnabled} />
       {/* Strict 1-Row 3-Zone Architectural Header */}
       <header className="sticky top-0 z-40 h-16 bg-white/95 dark:bg-[#0C1425]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
         <div
@@ -1500,7 +1630,11 @@ export function PublicStorefront({
             aria-label={meta.storeName}
             className="inline-flex items-center whitespace-nowrap shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E14D2A]"
           >
-            <StorefrontBrandLogo storeName={meta.storeName} size="header" />
+            <StorefrontBrandLogo
+              storeName={meta.storeName}
+              size="header"
+              newYearMode={newYearEnabled}
+            />
           </a>
 
           {/* Zone 2: Clean Typographic Nav Links */}
@@ -4077,6 +4211,40 @@ export function PublicStorefront({
           }}
         />
       ) : null}
+
+      <StorefrontWelcomeNoticeModal
+        open={welcomeNoticeOpen}
+        content={{
+          storeName: meta.storeName,
+          badge:
+            meta.userNoticeBadge ??
+            DEFAULT_STOREFRONT_META.userNoticeBadge ??
+            'YENİ İL KAMPANİYASI',
+          title:
+            meta.userNoticeTitle ??
+            DEFAULT_STOREFRONT_META.userNoticeTitle ??
+            'Yeni İliniz Mübarək! Bayram Endirimləri Başladı',
+          message:
+            meta.userNoticeMessage ??
+            DEFAULT_STOREFRONT_META.userNoticeMessage ??
+            '',
+          highlight:
+            meta.userNoticeHighlight ??
+            DEFAULT_STOREFRONT_META.userNoticeHighlight ??
+            '',
+          ctaLabel:
+            meta.userNoticeCtaLabel ??
+            DEFAULT_STOREFRONT_META.userNoticeCtaLabel ??
+            'Endirimlərə Bax',
+          ctaTarget:
+            meta.userNoticeCtaTarget ??
+            DEFAULT_STOREFRONT_META.userNoticeCtaTarget ??
+            'discounts',
+          newYearAtmosphere: newYearEnabled,
+        }}
+        onAction={handleWelcomeNoticeAction}
+        onClose={handleCloseWelcomeNotice}
+      />
     </div>
   );
 }

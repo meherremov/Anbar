@@ -747,6 +747,12 @@ export const STOREFRONT_LIMITS = {
   WORKING_HOURS_MAX: 80,
   HERO_HEADLINE_MAX: 120,
   HERO_SUBTEXT_MAX: 240,
+  USER_NOTICE_BADGE_MAX: 40,
+  USER_NOTICE_TITLE_MAX: 120,
+  USER_NOTICE_MESSAGE_MAX: 360,
+  USER_NOTICE_HIGHLIGHT_MAX: 120,
+  USER_NOTICE_CTA_LABEL_MAX: 40,
+  USER_NOTICE_CTA_TARGET_MAX: 120,
 } as const;
 
 export const PUBLIC_ORDER_LIMITS = {
@@ -820,6 +826,15 @@ export interface StorefrontMeta {
   promoBannerBadge?: string;
   promoBannerText?: string;
   promoBannerLink?: string;
+  newYearThemeEnabled?: boolean;
+  userNoticeEnabled?: boolean;
+  userNoticeBadge?: string;
+  userNoticeTitle?: string;
+  userNoticeMessage?: string;
+  userNoticeHighlight?: string;
+  userNoticeCtaLabel?: string;
+  userNoticeCtaTarget?: string;
+  userNoticeRevision?: number;
   ownerId: string;
   ownerEmail?: string;
   updatedAt?: Timestamp | null;
@@ -844,6 +859,17 @@ export const DEFAULT_STOREFRONT_META: Omit<StorefrontMeta, 'ownerId'> = {
   promoBannerBadge: 'AKSİYA',
   promoBannerText: '',
   promoBannerLink: '',
+  newYearThemeEnabled: true,
+  userNoticeEnabled: true,
+  userNoticeBadge: 'YENİ İL KAMPANİYASI',
+  userNoticeTitle: 'Yeni İliniz Mübarək! Bayram Endirimləri Başladı',
+  userNoticeMessage:
+    'Yeni il münasibətilə bütün məktəb, ofis və hədiyyəlik dəftərxana məhsullarına xüsusi endirim kampaniyası başladı. Seçiminizi elə indi edin!',
+  userNoticeHighlight:
+    'Seçilmiş məhsullarda xüsusi bayram endirimləri və topdan korporativ tariflər sizi gözləyir',
+  userNoticeCtaLabel: 'Endirimlərə Bax',
+  userNoticeCtaTarget: 'discounts',
+  userNoticeRevision: 1,
 };
 
 export const PROMO_CODE_PATTERN = /^[A-Z0-9_\-]+$/;
@@ -930,6 +956,7 @@ export type ActiveView =
   | 'orders'
   | 'customers'
   | 'campaigns'
+  | 'user_notice'
   | 'storefront'
   | 'users'
   | 'settings';

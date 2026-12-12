@@ -1111,6 +1111,48 @@
           "maxLength": 120,
           "description": "Target category name or external/hash link when clicking banner."
         },
+        "newYearThemeEnabled": {
+          "type": "boolean",
+          "description": "Whether the New Year festive logo accent and lightweight snowfall overlay are enabled on /sayt."
+        },
+        "userNoticeEnabled": {
+          "type": "boolean",
+          "description": "Whether the first-visit welcome/campaign modal notification is active on /sayt."
+        },
+        "userNoticeBadge": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Short eyebrow label displayed above the welcome notification headline."
+        },
+        "userNoticeTitle": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Primary greeting or campaign headline shown in the first-visit notification."
+        },
+        "userNoticeMessage": {
+          "type": "string",
+          "maxLength": 360,
+          "description": "Body greeting and campaign details shown in the first-visit notification."
+        },
+        "userNoticeHighlight": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Highlighted discount or special offer callout inside the notification."
+        },
+        "userNoticeCtaLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Primary button label inside the first-visit notification."
+        },
+        "userNoticeCtaTarget": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Action destination when clicking the notification CTA (discounts, catalog, category name, or URL)."
+        },
+        "userNoticeRevision": {
+          "type": "number",
+          "description": "Monotonic integer version incremented when admins push an updated notification to returning visitors."
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,

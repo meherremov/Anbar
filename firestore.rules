@@ -625,6 +625,15 @@ service cloud.firestore {
           'promoBannerBadge',
           'promoBannerText',
           'promoBannerLink',
+          'newYearThemeEnabled',
+          'userNoticeEnabled',
+          'userNoticeBadge',
+          'userNoticeTitle',
+          'userNoticeMessage',
+          'userNoticeHighlight',
+          'userNoticeCtaLabel',
+          'userNoticeCtaTarget',
+          'userNoticeRevision',
           'ownerId',
           'ownerEmail',
           'updatedAt'
@@ -646,6 +655,15 @@ service cloud.firestore {
         && isValidOptionalString(data, 'promoBannerBadge', 40)
         && isValidOptionalString(data, 'promoBannerText', 200)
         && isValidOptionalString(data, 'promoBannerLink', 120)
+        && isValidOptionalBool(data, 'newYearThemeEnabled')
+        && isValidOptionalBool(data, 'userNoticeEnabled')
+        && isValidOptionalString(data, 'userNoticeBadge', 40)
+        && isValidOptionalString(data, 'userNoticeTitle', 120)
+        && isValidOptionalString(data, 'userNoticeMessage', 360)
+        && isValidOptionalString(data, 'userNoticeHighlight', 120)
+        && isValidOptionalString(data, 'userNoticeCtaLabel', 40)
+        && isValidOptionalString(data, 'userNoticeCtaTarget', 120)
+        && (!('userNoticeRevision' in data) || (data.userNoticeRevision is int && data.userNoticeRevision >= 1 && data.userNoticeRevision <= 1000000))
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && isValidOptionalString(data, 'ownerEmail', 160)
         && data.updatedAt is timestamp;

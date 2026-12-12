@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   ShoppingBag,
+  Snowflake,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -62,6 +63,7 @@ interface StorefrontManagerModuleProps {
   onSaveStorefrontMeta: (
     next: Omit<StorefrontMeta, 'ownerId' | 'updatedAt'>
   ) => Promise<void>;
+  onToggleNewYearTheme: (enabled: boolean) => Promise<void>;
   onTogglePublicProductVisibility: (
     product: Product,
     nextVisible: boolean
@@ -167,6 +169,7 @@ export function StorefrontManagerModule({
   onOpenEditProduct,
   onRequestDeleteProduct,
   onSaveStorefrontMeta,
+  onToggleNewYearTheme,
   onTogglePublicProductVisibility,
   onUpdatePublicOrderStatus,
   onRequestDeletePublicOrder,
@@ -180,6 +183,7 @@ export function StorefrontManagerModule({
   const [syncingAll, setSyncingAll] = useState<boolean>(false);
   const [seedingCatalog, setSeedingCatalog] = useState<boolean>(false);
   const [savingMeta, setSavingMeta] = useState<boolean>(false);
+  const [togglingNewYear, setTogglingNewYear] = useState<boolean>(false);
   const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
@@ -202,6 +206,9 @@ export function StorefrontManagerModule({
   const [showOutOfStock, setShowOutOfStock] = useState<boolean>(
     storefrontMeta.showOutOfStock
   );
+  const [newYearThemeEnabled, setNewYearThemeEnabled] = useState<boolean>(
+    storefrontMeta.newYearThemeEnabled !== false
+  );
   const [courierFee, setCourierFee] = useState<string>(
     String(storefrontMeta.courierFee ?? 5)
   );
@@ -223,6 +230,7 @@ export function StorefrontManagerModule({
     setAddress(storefrontMeta.address);
     setWorkingHours(storefrontMeta.workingHours);
     setShowOutOfStock(storefrontMeta.showOutOfStock);
+    setNewYearThemeEnabled(storefrontMeta.newYearThemeEnabled !== false);
     setCourierFee(String(storefrontMeta.courierFee ?? 5));
     setFreeCourierThreshold(String(storefrontMeta.freeCourierThreshold ?? 100));
   }, [storefrontMeta]);
@@ -406,11 +414,23 @@ export function StorefrontManagerModule({
           .trim()
           .slice(0, STOREFRONT_LIMITS.WORKING_HOURS_MAX),
         showOutOfStock,
+        newYearThemeEnabled,
         courierFee: parsedFee,
         freeCourierThreshold: parsedThreshold,
       });
     } finally {
       setSavingMeta(false);
+    }
+  };
+
+  const isNewYearActive = storefrontMeta.newYearThemeEnabled !== false;
+  const handleQuickToggleNewYear = async () => {
+    if (togglingNewYear) return;
+    setTogglingNewYear(true);
+    try {
+      await onToggleNewYearTheme(!isNewYearActive);
+    } finally {
+      setTogglingNewYear(false);
     }
   };
 
@@ -536,6 +556,21 @@ export function StorefrontManagerModule({
                   ? 'Sayta Sinxronlaşdır'
                   : 'Admin Bazasını Sinxronlaşdır'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleQuickToggleNewYear()}
+              disabled={togglingNewYear}
+              aria-pressed={isNewYearActive}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border cursor-pointer disabled:opacity-50 ${
+                isNewYearActive
+                  ? 'border-sky-300/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30'
+                  : 'border-white/20 bg-white/5 text-slate-300 hover:bg-white/15'
+              }`}
+            >
+              <Snowflake className={`w-3.5 h-3.5 ${togglingNewYear ? 'animate-spin' : ''}`} />
+              <span>{isNewYearActive ? 'Yeni İl Effekti: Açıq' : 'Yeni İl Effekti: Bağlı'}</span>
             </button>
 
             <button
@@ -1195,17 +1230,31 @@ export function StorefrontManagerModule({
             </div>
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showOutOfStock}
-              onChange={(e) => setShowOutOfStock(e.target.checked)}
-              className="w-4 h-4 rounded-sm border-slate-300 text-[#165DFF]"
-            />
-            <span>
-              Stoku bitmiş məhsulları da saytda ("Hazırda bitib" qeydi ilə) göstər
-            </span>
-          </label>
+          <div className="space-y-2.5">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showOutOfStock}
+                onChange={(e) => setShowOutOfStock(e.target.checked)}
+                className="w-4 h-4 rounded-sm border-slate-300 text-[#165DFF]"
+              />
+              <span>
+                Stoku bitmiş məhsulları da saytda ("Hazırda bitib" qeydi ilə) göstər
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newYearThemeEnabled}
+                onChange={(e) => setNewYearThemeEnabled(e.target.checked)}
+                className="w-4 h-4 rounded-sm border-slate-300 text-[#165DFF]"
+              />
+              <span>
+                Saytda Yeni İl atmosferini göstər (loqo qar aksenti və yüngül qar yağışı)
+              </span>
+            </label>
+          </div>
 
           <div className="pt-2 flex justify-end">
             <button

@@ -1143,6 +1143,44 @@ function MainApp() {
               typeof data.promoBannerText === 'string' ? data.promoBannerText.trim() : '',
             promoBannerLink:
               typeof data.promoBannerLink === 'string' ? data.promoBannerLink.trim() : '',
+            newYearThemeEnabled:
+              typeof data.newYearThemeEnabled === 'boolean'
+                ? data.newYearThemeEnabled
+                : true,
+            userNoticeEnabled:
+              typeof data.userNoticeEnabled === 'boolean'
+                ? data.userNoticeEnabled
+                : true,
+            userNoticeBadge:
+              typeof data.userNoticeBadge === 'string' && data.userNoticeBadge.trim()
+                ? data.userNoticeBadge.trim()
+                : DEFAULT_STOREFRONT_META.userNoticeBadge,
+            userNoticeTitle:
+              typeof data.userNoticeTitle === 'string' && data.userNoticeTitle.trim()
+                ? data.userNoticeTitle.trim()
+                : DEFAULT_STOREFRONT_META.userNoticeTitle,
+            userNoticeMessage:
+              typeof data.userNoticeMessage === 'string'
+                ? data.userNoticeMessage.trim()
+                : DEFAULT_STOREFRONT_META.userNoticeMessage,
+            userNoticeHighlight:
+              typeof data.userNoticeHighlight === 'string'
+                ? data.userNoticeHighlight.trim()
+                : DEFAULT_STOREFRONT_META.userNoticeHighlight,
+            userNoticeCtaLabel:
+              typeof data.userNoticeCtaLabel === 'string' && data.userNoticeCtaLabel.trim()
+                ? data.userNoticeCtaLabel.trim()
+                : DEFAULT_STOREFRONT_META.userNoticeCtaLabel,
+            userNoticeCtaTarget:
+              typeof data.userNoticeCtaTarget === 'string' && data.userNoticeCtaTarget.trim()
+                ? data.userNoticeCtaTarget.trim()
+                : DEFAULT_STOREFRONT_META.userNoticeCtaTarget,
+            userNoticeRevision:
+              typeof data.userNoticeRevision === 'number' &&
+              Number.isInteger(data.userNoticeRevision) &&
+              data.userNoticeRevision >= 1
+                ? data.userNoticeRevision
+                : DEFAULT_STOREFRONT_META.userNoticeRevision,
             ownerId: String(data.ownerId || ''),
             ownerEmail:
               typeof data.ownerEmail === 'string' ? data.ownerEmail.toLowerCase() : '',
@@ -1599,6 +1637,75 @@ function MainApp() {
       )
         .trim()
         .slice(0, 120);
+      const newYearThemeEnabled =
+        typeof overrides.newYearThemeEnabled === 'boolean'
+          ? overrides.newYearThemeEnabled
+          : typeof cur.newYearThemeEnabled === 'boolean'
+          ? cur.newYearThemeEnabled
+          : true;
+      const userNoticeEnabled =
+        typeof overrides.userNoticeEnabled === 'boolean'
+          ? overrides.userNoticeEnabled
+          : typeof cur.userNoticeEnabled === 'boolean'
+          ? cur.userNoticeEnabled
+          : true;
+      const userNoticeBadge = (
+        overrides.userNoticeBadge ??
+        cur.userNoticeBadge ??
+        DEFAULT_STOREFRONT_META.userNoticeBadge ??
+        'YENİ İL KAMPANİYASI'
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.USER_NOTICE_BADGE_MAX);
+      const userNoticeTitle = (
+        overrides.userNoticeTitle ??
+        cur.userNoticeTitle ??
+        DEFAULT_STOREFRONT_META.userNoticeTitle ??
+        ''
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.USER_NOTICE_TITLE_MAX);
+      const userNoticeMessage = (
+        overrides.userNoticeMessage ??
+        cur.userNoticeMessage ??
+        DEFAULT_STOREFRONT_META.userNoticeMessage ??
+        ''
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.USER_NOTICE_MESSAGE_MAX);
+      const userNoticeHighlight = (
+        overrides.userNoticeHighlight ??
+        cur.userNoticeHighlight ??
+        DEFAULT_STOREFRONT_META.userNoticeHighlight ??
+        ''
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.USER_NOTICE_HIGHLIGHT_MAX);
+      const userNoticeCtaLabel = (
+        overrides.userNoticeCtaLabel ??
+        cur.userNoticeCtaLabel ??
+        DEFAULT_STOREFRONT_META.userNoticeCtaLabel ??
+        'Endirimlərə Bax'
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.USER_NOTICE_CTA_LABEL_MAX);
+      const userNoticeCtaTarget = (
+        overrides.userNoticeCtaTarget ??
+        cur.userNoticeCtaTarget ??
+        DEFAULT_STOREFRONT_META.userNoticeCtaTarget ??
+        'discounts'
+      )
+        .trim()
+        .slice(0, STOREFRONT_LIMITS.USER_NOTICE_CTA_TARGET_MAX);
+      const rawNoticeRevision =
+        overrides.userNoticeRevision ??
+        cur.userNoticeRevision ??
+        DEFAULT_STOREFRONT_META.userNoticeRevision ??
+        1;
+      const userNoticeRevision = Math.min(
+        1000000,
+        Math.max(1, Math.round(Number(rawNoticeRevision) || 1))
+      );
 
       const payload: Record<string, unknown> = {
         storeName: storeName || DEFAULT_STOREFRONT_META.storeName,
@@ -1615,6 +1722,15 @@ function MainApp() {
         promoBannerBadge,
         promoBannerText,
         promoBannerLink,
+        newYearThemeEnabled,
+        userNoticeEnabled,
+        userNoticeBadge,
+        userNoticeTitle,
+        userNoticeMessage,
+        userNoticeHighlight,
+        userNoticeCtaLabel,
+        userNoticeCtaTarget,
+        userNoticeRevision,
         ownerId: effectiveOwnerId,
         ownerEmail: effectiveOwnerEmail,
         updatedAt: serverTimestamp(),
@@ -4972,6 +5088,69 @@ function MainApp() {
     [user, isStorefrontCatalogOwner, buildStorefrontMetaPayload, showNotice]
   );
 
+  const handleToggleNewYearTheme = useCallback(
+    async (enabled: boolean) => {
+      if (!user) return;
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : storefrontMetaRef.current.ownerId || user.uid;
+      const payload = buildStorefrontMetaPayload(
+        {
+          newYearThemeEnabled: enabled,
+          ownerId: targetOwnerId,
+          ownerEmail: STOREFRONT_OWNER_EMAIL.toLowerCase(),
+        },
+        targetOwnerId,
+        STOREFRONT_OWNER_EMAIL
+      );
+      await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), payload),
+        OperationType.WRITE,
+        'storefront_meta/main'
+      );
+      showNotice(
+        enabled
+          ? 'Yeni İl atmosferi aktivləşdirildi'
+          : 'Yeni İl atmosferi söndürüldü'
+      );
+    },
+    [user, isStorefrontCatalogOwner, buildStorefrontMetaPayload, showNotice]
+  );
+
+  const handleSaveUserNotice = useCallback(
+    async (notice: {
+      userNoticeEnabled: boolean;
+      userNoticeBadge: string;
+      userNoticeTitle: string;
+      userNoticeMessage: string;
+      userNoticeHighlight: string;
+      userNoticeCtaLabel: string;
+      userNoticeCtaTarget: string;
+      userNoticeRevision: number;
+    }) => {
+      if (!user) return;
+      const targetOwnerId = isStorefrontCatalogOwner
+        ? user.uid
+        : storefrontMetaRef.current.ownerId || user.uid;
+      const payload = buildStorefrontMetaPayload(
+        {
+          ...notice,
+          ownerId: targetOwnerId,
+          ownerEmail: STOREFRONT_OWNER_EMAIL.toLowerCase(),
+        },
+        targetOwnerId,
+        STOREFRONT_OWNER_EMAIL
+      );
+      await runOfflineSafeWrite(
+        () => setDoc(doc(db, 'storefront_meta', 'main'), payload),
+        OperationType.WRITE,
+        'storefront_meta/main'
+      );
+      showNotice('İstifadəçi bildirişi yadda saxlanıldı');
+    },
+    [user, isStorefrontCatalogOwner, buildStorefrontMetaPayload, showNotice]
+  );
+
   const handleSeedStarterStorefront = useCallback(async () => {
     if (!user) return;
     if (!isStorefrontCatalogOwner) {
@@ -5683,6 +5862,8 @@ function MainApp() {
         onTogglePromoCodeActive={handleTogglePromoCodeActive}
         onDeletePromoCode={handleDeletePromoCode}
         onSavePromoBanner={handleSavePromoBanner}
+        onSaveUserNotice={handleSaveUserNotice}
+        onToggleNewYearTheme={handleToggleNewYearTheme}
         onUpdatePublicOrderStatus={handleUpdatePublicOrderStatus}
         onRequestDeletePublicOrder={(order) => setDeleteTargetPublicOrder(order)}
       />

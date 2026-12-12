@@ -148,6 +148,43 @@
   animation: brand-sheen-pass 0.72s cubic-bezier(0.16, 1, 0.3, 1) 0.78s both;
 }
 
+@keyframes storefront-snow-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+  }
+  10% {
+    opacity: var(--snow-opacity, 0.65);
+  }
+  88% {
+    opacity: var(--snow-opacity, 0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--snow-drift, 24px), 108vh, 0) rotate(var(--snow-rot, 200deg));
+  }
+}
+
+@keyframes storefront-snowflake-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-snowfall {
+  will-change: transform, opacity;
+  animation: storefront-snow-fall var(--snow-duration, 12s) linear var(--snow-delay, 0s) infinite;
+}
+
+.animate-snowflake-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: storefront-snowflake-spin 18s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

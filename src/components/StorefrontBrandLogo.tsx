@@ -3,13 +3,16 @@ import { useId } from 'react';
 interface StorefrontBrandLogoProps {
   storeName: string;
   size?: 'header' | 'footer';
+  newYearMode?: boolean;
 }
 
 export function StorefrontBrandLogo({
   storeName,
   size = 'header',
+  newYearMode = false,
 }: StorefrontBrandLogoProps) {
   const isHeader = size === 'header';
+  const showFestive = isHeader && newYearMode;
   const clipId = useId();
 
   return (
@@ -45,6 +48,19 @@ export function StorefrontBrandLogo({
           d="M28 2V9C28 10.6569 29.3431 12 31 12H38L28 2Z"
           className="fill-[#E14D2A]"
         />
+
+        {/* Refined New Year Golden-Icy 6-Point Snowflake Crest */}
+        {showFestive ? (
+          <g className="animate-snowflake-spin motion-reduce:animate-none">
+            <path
+              d="M9 5.5V12.5M5.97 7.25L12.03 10.75M12.03 7.25L5.97 10.75"
+              stroke="#FCD34D"
+              strokeWidth="1.25"
+              strokeLinecap="round"
+            />
+            <circle cx="9" cy="9" r="1.05" fill="#FEF3C7" />
+          </g>
+        ) : null}
 
         {/* Fountain Pen Nib Nested Above the Monogram */}
         <g className={isHeader ? 'animate-brand-nib' : ''}>
@@ -109,12 +125,30 @@ export function StorefrontBrandLogo({
           isHeader ? 'animate-brand-wordmark' : ''
         }`}
       >
-        <span
-          className={`font-display font-extrabold tracking-[-0.03em] leading-none text-[#172554] dark:text-white ${
-            isHeader ? 'text-[19px] sm:text-[22px]' : 'text-lg'
-          }`}
-        >
-          {storeName}
+        <span className="inline-flex items-start gap-1">
+          <span
+            className={`font-display font-extrabold tracking-[-0.03em] leading-none text-[#172554] dark:text-white ${
+              isHeader ? 'text-[19px] sm:text-[22px]' : 'text-lg'
+            }`}
+          >
+            {storeName}
+          </span>
+          {showFestive ? (
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+              className="w-3 h-3 -mt-0.5 shrink-0 text-[#60A5FA] dark:text-amber-300"
+            >
+              <path
+                d="M8 1.5V14.5M2.37 4.75L13.63 11.25M13.63 4.75L2.37 11.25"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <circle cx="8" cy="8" r="1.25" fill="#F59E0B" />
+            </svg>
+          ) : null}
         </span>
 
         {/* Signature two-tone ink-stroke rule (sweeps on load + extends on hover) */}
@@ -125,7 +159,13 @@ export function StorefrontBrandLogo({
           }`}
         >
           <span className="absolute inset-y-0 left-0 w-6 rounded-full bg-[#E14D2A]" />
-          <span className="absolute inset-y-0 left-6 right-0 origin-left scale-x-50 bg-[#172554] dark:bg-blue-400 transition-transform duration-200 ease-out group-hover:scale-x-100" />
+          <span
+            className={`absolute inset-y-0 left-6 right-0 origin-left scale-x-50 transition-transform duration-200 ease-out group-hover:scale-x-100 ${
+              showFestive
+                ? 'bg-gradient-to-r from-[#172554] via-[#38BDF8] to-[#F59E0B] dark:from-blue-400 dark:via-sky-300 dark:to-amber-300'
+                : 'bg-[#172554] dark:bg-blue-400'
+            }`}
+          />
         </span>
       </span>
     </span>

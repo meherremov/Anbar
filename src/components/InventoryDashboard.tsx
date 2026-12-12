@@ -3,6 +3,7 @@ import {
   Barcode,
   BarChart3,
   Bell,
+  BellRing,
   Calendar,
   Camera,
   Check,
@@ -35,6 +36,7 @@ import {
   Settings,
   ShoppingBag,
   ShoppingCart,
+  Snowflake,
   Sun,
   Trash2,
   UserCircle2,
@@ -98,6 +100,7 @@ import { SalesReportModule } from './SalesReportModule';
 import { SettingsPanel } from './SettingsPanel';
 import { StocktakeModule, type SaveStocktakePayload } from './StocktakeModule';
 import { StorefrontManagerModule } from './StorefrontManagerModule';
+import { UserNoticeModule, type SaveUserNoticeInput } from './UserNoticeModule';
 
 interface InventoryDashboardProps {
   activeView: ActiveView;
@@ -239,6 +242,8 @@ interface InventoryDashboardProps {
     promoBannerText: string;
     promoBannerLink: string;
   }) => Promise<void>;
+  onSaveUserNotice: (next: SaveUserNoticeInput) => Promise<void>;
+  onToggleNewYearTheme: (enabled: boolean) => Promise<void>;
   onUpdatePublicOrderStatus: (
     orderId: string,
     status: PublicOrderStatus
@@ -401,6 +406,8 @@ export function InventoryDashboard({
   onTogglePromoCodeActive,
   onDeletePromoCode,
   onSavePromoBanner,
+  onSaveUserNotice,
+  onToggleNewYearTheme,
   onUpdatePublicOrderStatus,
   onRequestDeletePublicOrder,
 }: InventoryDashboardProps) {
@@ -411,7 +418,18 @@ export function InventoryDashboard({
   const [headerQuickSearch, setHeaderQuickSearch] = useState<string>('');
   const [searchField, setSearchField] = useState<'all' | 'name' | 'barcode'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [newYearToggleBusy, setNewYearToggleBusy] = useState<boolean>(false);
   const [warehouseOpen, setWarehouseOpen] = useState<boolean>(true);
+  const newYearThemeEnabled = storefrontMeta.newYearThemeEnabled !== false;
+  const handleToggleNewYearThemeClick = async () => {
+    if (newYearToggleBusy) return;
+    setNewYearToggleBusy(true);
+    try {
+      await onToggleNewYearTheme(!newYearThemeEnabled);
+    } finally {
+      setNewYearToggleBusy(false);
+    }
+  };
   const [reportsOpen, setReportsOpen] = useState<boolean>(false);
   const [debtsOpen, setDebtsOpen] = useState<boolean>(false);
   const [debtDirection, setDebtDirection] = useState<DebtDirection>('receivable');
@@ -953,6 +971,12 @@ export function InventoryDashboard({
           subtitle: 'Canlı endirim kuponları və ana səhifə elan bannerinin idarəsi',
           Icon: Megaphone,
         };
+      case 'user_notice':
+        return {
+          title: 'İstifadəçi Bildirişi',
+          subtitle: 'Sayta ilk girişdə açılan Yeni İl təbriki və kampaniya bildirişi',
+          Icon: BellRing,
+        };
       case 'stocktake':
         return {
           title: 'Anbar Sayımı',
@@ -1196,6 +1220,30 @@ export function InventoryDashboard({
               {promoCodes.filter((p) => p.active).length}
             </span>
           ) : null}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavSelect('user_notice')}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+            activeView === 'user_notice'
+              ? 'bg-[#1D72F3] text-white shadow-sm'
+              : 'text-slate-200 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <BellRing className="w-4 h-4 shrink-0" />
+            <span className="truncate">İstifadəçi Bildirişi</span>
+          </span>
+          <span
+            className={`text-[11px] font-semibold ${
+              storefrontMeta.userNoticeEnabled !== false
+                ? 'text-emerald-300'
+                : 'text-slate-400'
+            }`}
+          >
+            {storefrontMeta.userNoticeEnabled !== false ? 'Aktiv' : 'Bağlı'}
+          </span>
         </button>
 
         <button
@@ -1631,6 +1679,31 @@ export function InventoryDashboard({
 
             <button
               type="button"
+              onClick={() => void handleToggleNewYearThemeClick()}
+              disabled={newYearToggleBusy}
+              aria-pressed={newYearThemeEnabled}
+              title={
+                newYearThemeEnabled
+                  ? 'Saytdakı Yeni İl effektini söndür'
+                  : 'Saytda Yeni İl effektini aktivləşdir'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-60 cursor-pointer ${
+                newYearThemeEnabled
+                  ? 'border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Snowflake className={`w-3.5 h-3.5 ${newYearToggleBusy ? 'animate-spin' : ''}`} />
+              <span className="hidden lg:inline">
+                {newYearThemeEnabled ? 'Yeni İl: Açıq' : 'Yeni İl: Bağlı'}
+              </span>
+              <span className="lg:hidden">
+                {newYearThemeEnabled ? 'Yeni İl ✓' : 'Yeni İl'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={onOpenPublicSite}
               title="Müştəri vitrinini aç (/sayt)"
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold text-blue-700 dark:text-blue-300 transition-colors cursor-pointer"
@@ -1840,6 +1913,7 @@ export function InventoryDashboard({
               onOpenEditProduct={onOpenEditProduct}
               onRequestDeleteProduct={onRequestDeleteProduct}
               onSaveStorefrontMeta={onSaveStorefrontMeta}
+              onToggleNewYearTheme={onToggleNewYearTheme}
               onTogglePublicProductVisibility={onTogglePublicProductVisibility}
               onUpdatePublicOrderStatus={onUpdatePublicOrderStatus}
               onRequestDeletePublicOrder={onRequestDeletePublicOrder}
@@ -1864,6 +1938,7 @@ export function InventoryDashboard({
               onOpenEditProduct={onOpenEditProduct}
               onRequestDeleteProduct={onRequestDeleteProduct}
               onSaveStorefrontMeta={onSaveStorefrontMeta}
+              onToggleNewYearTheme={onToggleNewYearTheme}
               onTogglePublicProductVisibility={onTogglePublicProductVisibility}
               onUpdatePublicOrderStatus={onUpdatePublicOrderStatus}
               onRequestDeletePublicOrder={onRequestDeletePublicOrder}
@@ -1892,6 +1967,12 @@ export function InventoryDashboard({
               onTogglePromoCodeActive={onTogglePromoCodeActive}
               onDeletePromoCode={onDeletePromoCode}
               onSavePromoBanner={onSavePromoBanner}
+            />
+          ) : activeView === 'user_notice' ? (
+            <UserNoticeModule
+              storefrontMeta={storefrontMeta}
+              categories={allCategoryNames}
+              onSaveUserNotice={onSaveUserNotice}
             />
           ) : activeView === 'customers' ? (
             <CustomersModule
