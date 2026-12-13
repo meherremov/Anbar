@@ -69,9 +69,11 @@ export function CustomerAuthModal({
         token?: string;
         user?: {
           role?: 'admin' | 'customer';
-          account: 'elman' | 'admin' | 'customer';
+          account: 'elman' | 'admin' | 'panel_user' | 'customer';
           email: string;
           displayName: string;
+          username?: string;
+          canManageUsers?: boolean;
           phone?: string;
           exp: number;
         };
@@ -86,8 +88,10 @@ export function CustomerAuthModal({
         token: data.token,
         role: data.user.role === 'admin' ? 'admin' : 'customer',
         account: data.user.account,
-        email: data.user.email,
+        email: data.user.email || '',
         displayName: data.user.displayName,
+        username: data.user.username,
+        canManageUsers: data.user.canManageUsers,
         phone: data.user.phone,
         exp: data.user.exp,
       };

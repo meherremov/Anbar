@@ -181,7 +181,9 @@ export function AuthScreen({
       setPasscode('');
       onServerAuthenticated(session);
       if (!hasAuthorizedGoogleUser && isOnline) {
-        await onSignIn(session.email || undefined);
+        await onSignIn(
+          session.account === 'admin' ? session.email || undefined : undefined
+        );
       }
     } catch {
       setFormError('Serverlə əlaqə yaradıla bilmədi. Zəhmət olmasa yenidən cəhd edin.');
@@ -261,7 +263,9 @@ export function AuthScreen({
       );
       onServerAuthenticated(session);
       if (!hasAuthorizedGoogleUser && isOnline) {
-        await onSignIn(session.email || undefined);
+        await onSignIn(
+          session.account === 'admin' ? session.email || undefined : undefined
+        );
       }
     } catch {
       setFormError('Serverlə əlaqə yaradıla bilmədi.');
@@ -417,28 +421,28 @@ export function AuthScreen({
                             Giriş kodu təsdiqləndi ({serverSession.displayName})
                           </p>
                           <p className="mt-1 text-emerald-800 dark:text-emerald-300">
-                            {serverSession.email ? (
-                              <>
-                                Canlı anbar və sifariş bazasını açmaq üçün{' '}
-                                <span className="font-mono font-semibold">{serverSession.email}</span>{' '}
-                                Google hesabını təsdiqləyin.
-                              </>
-                            ) : (
-                              'Canlı anbar və sifariş bazasını açmaq üçün mağazaya icazəli Google hesabınızı təsdiqləyin.'
-                            )}
+                            Canlı anbar və sifariş bazasını açmaq üçün mağazaya icazəli Google
+                            hesabınızla (<span className="font-mono font-semibold">sabirismayil01@gmail.com</span>{' '}
+                            və ya icazəli Gmail) qoşulmanı təsdiqləyin.
                           </p>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => void onSignIn(serverSession.email || undefined)}
+                          onClick={() =>
+                            void onSignIn(
+                              serverSession.account === 'admin'
+                                ? serverSession.email || undefined
+                                : undefined
+                            )
+                          }
                           disabled={combinedBusy || !isOnline}
                           className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-blue-700 hover:bg-blue-600 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
                         >
                           <ShieldCheck className="w-4 h-4" />
                           <span>
-                            {busy ? 'Təsdiqlənir...' : 'Google Hesabı ilə Paneli Aç'}
+                            {busy ? 'Təsdiqlənir...' : 'İcazəli Google Hesabı ilə Paneli Aç'}
                           </span>
                         </button>
                         <button

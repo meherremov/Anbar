@@ -904,9 +904,17 @@ async function startServer(): Promise<void> {
     if (builtInMatch === 'elman') {
       const status = getAccountAuthStatus('elman');
       if (status.source === 'env') {
+        if (verifyAdminPasscode('elman', rawPassword)) {
+          res.json({
+            updatedBuiltIn: 'elman',
+            alreadyMatchesEnv: true,
+            builtInAccount: getBuiltInAccountSummary('elman', caller.account),
+          });
+          return;
+        }
         res.status(409).json({
           error:
-            'Elman hesabının parolu server Secrets (ELMAN_ACCESS_CODE) üzərindən təyin olunub.',
+            'Elman hesabının parolu server Secrets (ELMAN_ACCESS_CODE) üzərindən təyin olunub. Parolu dəyişmək üçün AI Studio Secrets bölməsindən yeniləyin.',
         });
         return;
       }

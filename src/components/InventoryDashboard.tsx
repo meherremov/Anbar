@@ -127,6 +127,7 @@ interface InventoryDashboardProps {
   externalStocktakeScan?: { seq: number; scan: BarcodeScanResult } | null;
   lastCreatedStocktakeProduct?: { seq: number; product: Product } | null;
   onSignOut: () => void;
+  onSwitchPanelUser?: () => void;
   onLockNow: () => void;
   onOpenPinSetup: () => void;
   onOpenNewProduct: () => void;
@@ -354,6 +355,7 @@ export function InventoryDashboard({
   externalStocktakeScan,
   lastCreatedStocktakeProduct,
   onSignOut,
+  onSwitchPanelUser,
   onLockNow,
   onOpenPinSetup,
   onOpenNewProduct,
@@ -1813,13 +1815,26 @@ export function InventoryDashboard({
                     )}
                   </button>
                   <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  {onSwitchPanelUser ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onSwitchPanelUser();
+                      }}
+                      className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                    >
+                      <UserCircle2 className="w-4 h-4 text-[#1976F3]" />
+                      <span>Panel istifadəçisini dəyiş</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={onSignOut}
                     className="w-full px-4 py-2 text-left text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2 cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
-                    <span>Çıxış</span>
+                    <span>Tam çıxış</span>
                   </button>
                 </div>
               ) : null}

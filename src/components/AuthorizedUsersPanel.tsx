@@ -244,6 +244,7 @@ export function AuthorizedUsersPanel({
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         updatedBuiltIn?: string;
+        alreadyMatchesEnv?: boolean;
         builtInAccount?: BuiltInAccountSummary;
         user?: PanelUserSummary;
       };
@@ -273,7 +274,9 @@ export function AuthorizedUsersPanel({
       setNewUserEmail('');
       setNewRoleLabel('');
       setPanelSuccess(
-        data.updatedBuiltIn === 'elman'
+        data.alreadyMatchesEnv
+          ? 'Elman hesabı artıq bu parolla aktivdir.'
+          : data.updatedBuiltIn === 'elman'
           ? 'Elman hesabının parolu yeniləndi.'
           : `"${data.user?.username || username}" istifadəçisi əlavə edildi.`
       );

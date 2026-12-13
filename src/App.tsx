@@ -2060,6 +2060,10 @@ function MainApp() {
     }
   };
 
+  const inFlightServerSessionRef = useRef<Promise<ServerAuthSession | null> | null>(
+    null
+  );
+
   const ensureServerSession = useCallback(async (): Promise<ServerAuthSession | null> => {
     if (serverAuthSession && serverAuthSession.exp > Date.now() + 60_000) {
       return serverAuthSession;
@@ -2067,42 +2071,51 @@ function MainApp() {
     if (!user || (!isAdmin && !isStorefrontCatalogOwner)) {
       return serverAuthSession;
     }
-    try {
-      const idToken = await user.getIdToken();
-      const res = await fetch('/api/auth/firebase-session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as {
-        token?: string;
-        user?: {
-          role: 'admin' | 'customer';
-          account: 'elman' | 'admin' | 'panel_user' | 'customer';
-          email: string;
-          displayName: string;
-          username?: string;
-          canManageUsers?: boolean;
-          exp: number;
-        };
-      };
-      if (!data.token || !data.user) return null;
-      const nextSession: ServerAuthSession = {
-        token: data.token,
-        role: data.user.role,
-        account: data.user.account,
-        email: data.user.email,
-        displayName: data.user.displayName,
-        username: data.user.username,
-        canManageUsers: data.user.canManageUsers,
-        exp: data.user.exp,
-      };
-      setServerAuthSession(nextSession);
-      return nextSession;
-    } catch {
-      return null;
+    if (inFlightServerSessionRef.current) {
+      return inFlightServerSessionRef.current;
     }
+    const promise = (async () => {
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch('/api/auth/firebase-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          token?: string;
+          user?: {
+            role: 'admin' | 'customer';
+            account: 'elman' | 'admin' | 'panel_user' | 'customer';
+            email: string;
+            displayName: string;
+            username?: string;
+            canManageUsers?: boolean;
+            exp: number;
+          };
+        };
+        if (!data.token || !data.user) return null;
+        const nextSession: ServerAuthSession = {
+          token: data.token,
+          role: data.user.role,
+          account: data.user.account,
+          email: data.user.email,
+          displayName: data.user.displayName,
+          username: data.user.username,
+          canManageUsers: data.user.canManageUsers,
+          exp: data.user.exp,
+        };
+        setServerAuthSession(nextSession);
+        return nextSession;
+      } catch {
+        return null;
+      } finally {
+        inFlightServerSessionRef.current = null;
+      }
+    })();
+    inFlightServerSessionRef.current = promise;
+    return promise;
   }, [serverAuthSession, user, isAdmin, isStorefrontCatalogOwner]);
 
   useEffect(() => {
@@ -2141,7 +2154,9 @@ function MainApp() {
         setActiveView('home');
         navigateAppRoute('panel');
         if (!user || !isAuthorizedStoreUser) {
-          await handleSignIn(session.email || undefined);
+          await handleSignIn(
+            session.account === 'admin' ? session.email || undefined : undefined
+          );
         }
       }
     },
@@ -2167,6 +2182,20 @@ function MainApp() {
       };
     }
   }, []);
+
+  const handleSwitchPanelUser = useCallback(() => {
+    setPanelLoginUnlocked(false);
+    setActiveView('home');
+    setIsScreenLocked(false);
+    if (serverAuthSession?.token) {
+      const tokenToRevoke = serverAuthSession.token;
+      setServerAuthSession(null);
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      }).catch(() => {});
+    }
+  }, [serverAuthSession?.token]);
 
   const handleSignOut = async () => {
     setPanelLoginUnlocked(false);
@@ -5824,6 +5853,7 @@ function MainApp() {
         externalStocktakeScan={externalStocktakeScan}
         lastCreatedStocktakeProduct={lastCreatedStocktakeProduct}
         onSignOut={handleSignOut}
+        onSwitchPanelUser={handleSwitchPanelUser}
         onLockNow={() => {
           if (screenLock.lockPinHash && screenLock.lockPinSalt) {
             lockScreen('manual');
