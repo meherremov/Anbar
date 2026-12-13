@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  ExternalLink,
   Eye,
   EyeOff,
   Globe,
@@ -51,7 +52,10 @@ interface AuthScreenProps {
   hasAuthorizedGoogleUser?: boolean;
   authorizedGoogleEmail?: string | null;
   onToggleTheme: () => void;
-  onSignIn: (loginHintEmail?: string) => Promise<void> | void;
+  onSignIn: (
+    loginHintEmail?: string,
+    options?: { autoAfterPasscode?: boolean }
+  ) => Promise<boolean> | Promise<void> | void;
   onSignOut: () => void;
   onServerAuthenticated: (session: ServerAuthSession) => void;
   onClearServerSession: () => void;
@@ -182,7 +186,8 @@ export function AuthScreen({
       onServerAuthenticated(session);
       if (!hasAuthorizedGoogleUser && isOnline) {
         await onSignIn(
-          session.account === 'admin' ? session.email || undefined : undefined
+          session.account === 'admin' ? session.email || undefined : undefined,
+          { autoAfterPasscode: true }
         );
       }
     } catch {
@@ -264,7 +269,8 @@ export function AuthScreen({
       onServerAuthenticated(session);
       if (!hasAuthorizedGoogleUser && isOnline) {
         await onSignIn(
-          session.account === 'admin' ? session.email || undefined : undefined
+          session.account === 'admin' ? session.email || undefined : undefined,
+          { autoAfterPasscode: true }
         );
       }
     } catch {
@@ -290,6 +296,13 @@ export function AuthScreen({
   };
 
   const combinedBusy = busy || formBusy;
+  const isEmbeddedFrame = (() => {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] dark:bg-[#080E1A] flex flex-col transition-colors">
@@ -379,8 +392,19 @@ export function AuthScreen({
               ) : (
                 <>
                   {authError || formError ? (
-                    <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-lg text-xs text-red-700 dark:text-red-300">
-                      {formError || authError}
+                    <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-lg text-xs text-red-700 dark:text-red-300 space-y-2">
+                      <p>{formError || authError}</p>
+                      {!formError && authError && isEmbeddedFrame && typeof window !== 'undefined' ? (
+                        <a
+                          href={window.location.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-semibold text-blue-700 dark:text-blue-300 hover:underline"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Saytı yeni brauzer pəncərəsində aç</span>
+                        </a>
+                      ) : null}
                     </div>
                   ) : null}
 

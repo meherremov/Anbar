@@ -65,6 +65,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webp}'],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           navigateFallback: 'index.html',
+          navigateFallbackDenylist: [/^\/__/, /^\/api/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

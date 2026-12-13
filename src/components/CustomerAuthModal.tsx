@@ -1,4 +1,5 @@
 import {
+  ExternalLink,
   Eye,
   EyeOff,
   Lock,
@@ -173,6 +174,7 @@ export function CustomerAuthModal({
   };
 
   const handleGoogleClick = async () => {
+    if (busy) return;
     setError(null);
     setBusy(true);
     try {
@@ -186,6 +188,14 @@ export function CustomerAuthModal({
       setBusy(false);
     }
   };
+
+  const isEmbeddedFrame = (() => {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
 
   return (
     <div
@@ -257,8 +267,19 @@ export function CustomerAuthModal({
 
         <div className="p-6 space-y-4">
           {error ? (
-            <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-lg text-xs text-red-700 dark:text-red-300">
-              {error}
+            <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-lg text-xs text-red-700 dark:text-red-300 space-y-2">
+              <p>{error}</p>
+              {isEmbeddedFrame && typeof window !== 'undefined' ? (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-semibold text-blue-700 dark:text-blue-300 hover:underline"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Yeni brauzer pəncərəsində aç</span>
+                </a>
+              ) : null}
             </div>
           ) : null}
 

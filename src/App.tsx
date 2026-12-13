@@ -40,6 +40,7 @@ import { type SaveStocktakePayload } from './components/StocktakeModule';
 import {
   auth,
   db,
+  formatGoogleSignInError,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -653,7 +654,7 @@ function MainApp() {
     );
 
     return () => unsubAllowlist();
-  }, [authReady, user, isAdmin]);
+  }, [authReady, user, isAdmin, isStorefrontCatalogOwner]);
 
   const isAuthorizedStoreUser =
     Boolean(user) && Boolean(user?.emailVerified) && (isAdmin || isAllowlistedUser);
@@ -2033,32 +2034,52 @@ function MainApp() {
     showNotice,
   ]);
 
-  const handleSignIn = async (loginHintEmail?: string) => {
-    setAuthError(null);
-    setAuthBusy(true);
-    try {
-      if (loginHintEmail) {
-        googleProvider.setCustomParameters({
-          prompt: 'select_account',
-          login_hint: loginHintEmail,
-        });
-      } else {
-        googleProvider.setCustomParameters({ prompt: 'select_account' });
+  const googleSignInInFlightRef = useRef<boolean>(false);
+
+  const handleSignIn = useCallback(
+    async (
+      loginHintEmail?: string,
+      options?: { autoAfterPasscode?: boolean }
+    ): Promise<boolean> => {
+      if (googleSignInInFlightRef.current) {
+        return false;
       }
-      await signInWithPopup(auth, googleProvider);
-      setPanelLoginUnlocked(true);
-      setActiveView('home');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('popup-closed-by-user')) {
-        setAuthError('Giriş pəncərəsi bağlandı. Yenidən cəhd edin.');
-      } else {
-        setAuthError('Google ilə giriş zamanı xəta baş verdi. Yenidən cəhd edin.');
+      googleSignInInFlightRef.current = true;
+      setAuthError(null);
+      setAuthBusy(true);
+      try {
+        if (loginHintEmail) {
+          googleProvider.setCustomParameters({
+            prompt: 'select_account',
+            login_hint: loginHintEmail,
+          });
+        } else {
+          googleProvider.setCustomParameters({ prompt: 'select_account' });
+        }
+        await signInWithPopup(auth, googleProvider);
+        setPanelLoginUnlocked(true);
+        setActiveView('home');
+        return true;
+      } catch (err) {
+        const details = formatGoogleSignInError(err);
+        console.error('Google Sign-In failed:', details.code || 'unknown', err);
+        if (
+          options?.autoAfterPasscode &&
+          (details.isPopupBlocked || details.code === 'auth/cancelled-popup-request')
+        ) {
+          // Browser expired user activation after async passcode check; the green card
+          // already prompts the user to click "İcazəli Google Hesabı ilə Paneli Aç" directly.
+          return false;
+        }
+        setAuthError(details.message);
+        return false;
+      } finally {
+        googleSignInInFlightRef.current = false;
+        setAuthBusy(false);
       }
-    } finally {
-      setAuthBusy(false);
-    }
-  };
+    },
+    []
+  );
 
   const inFlightServerSessionRef = useRef<Promise<ServerAuthSession | null> | null>(
     null
@@ -2155,31 +2176,36 @@ function MainApp() {
         navigateAppRoute('panel');
         if (!user || !isAuthorizedStoreUser) {
           await handleSignIn(
-            session.account === 'admin' ? session.email || undefined : undefined
+            session.account === 'admin' ? session.email || undefined : undefined,
+            { autoAfterPasscode: true }
           );
         }
       }
     },
-    [user, isAuthorizedStoreUser]
+    [user, isAuthorizedStoreUser, handleSignIn]
   );
 
   const handleCustomerGoogleSignIn = useCallback(async (): Promise<{
     ok: boolean;
     error?: string;
   }> => {
+    if (googleSignInInFlightRef.current) {
+      return { ok: false };
+    }
+    googleSignInInFlightRef.current = true;
     try {
       googleProvider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, googleProvider);
       return { ok: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('popup-closed-by-user')) {
-        return { ok: false, error: 'Giriş pəncərəsi bağlandı. Yenidən cəhd edin.' };
-      }
+      const details = formatGoogleSignInError(err);
+      console.error('Customer Google Sign-In failed:', details.code || 'unknown', err);
       return {
         ok: false,
-        error: 'Google ilə giriş zamanı xəta baş verdi. Yenidən cəhd edin.',
+        error: details.message,
       };
+    } finally {
+      googleSignInInFlightRef.current = false;
     }
   }, []);
 
@@ -2198,6 +2224,7 @@ function MainApp() {
   }, [serverAuthSession?.token]);
 
   const handleSignOut = async () => {
+    setAuthError(null);
     setPanelLoginUnlocked(false);
     setActiveView('home');
     if (serverAuthSession?.token) {
