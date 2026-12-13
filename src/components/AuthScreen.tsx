@@ -25,9 +25,11 @@ import { PWAInstallButton } from './PWAInstallButton';
 export interface ServerAuthSession {
   token: string;
   role: 'admin' | 'customer';
-  account: 'elman' | 'admin' | 'customer';
+  account: 'elman' | 'admin' | 'panel_user' | 'customer';
   email: string;
   displayName: string;
+  username?: string;
+  canManageUsers?: boolean;
   phone?: string;
   exp: number;
 }
@@ -37,6 +39,7 @@ interface AuthStatusResponse {
   elmanSource: 'env' | 'claimed' | 'unconfigured';
   adminConfigured: boolean;
   adminSource: 'env' | 'claimed' | 'unconfigured';
+  customUserCount?: number;
 }
 
 interface AuthScreenProps {
@@ -140,9 +143,11 @@ export function AuthScreen({
         account?: 'elman' | 'admin';
         token?: string;
         user?: {
-          account: 'elman' | 'admin';
+          account: 'elman' | 'admin' | 'panel_user';
           email: string;
           displayName: string;
+          username?: string;
+          canManageUsers?: boolean;
           exp: number;
         };
       };
@@ -167,14 +172,16 @@ export function AuthScreen({
         token: data.token,
         role: 'admin',
         account: data.user.account,
-        email: data.user.email,
+        email: data.user.email || '',
         displayName: data.user.displayName,
+        username: data.user.username,
+        canManageUsers: data.user.canManageUsers,
         exp: data.user.exp,
       };
       setPasscode('');
       onServerAuthenticated(session);
       if (!hasAuthorizedGoogleUser && isOnline) {
-        await onSignIn(session.email);
+        await onSignIn(session.email || undefined);
       }
     } catch {
       setFormError('Serverlə əlaqə yaradıla bilmədi. Zəhmət olmasa yenidən cəhd edin.');
@@ -214,6 +221,8 @@ export function AuthScreen({
           account: 'elman' | 'admin';
           email: string;
           displayName: string;
+          username?: string;
+          canManageUsers?: boolean;
           exp: number;
         };
       };
@@ -234,6 +243,8 @@ export function AuthScreen({
         account: data.user.account,
         email: data.user.email,
         displayName: data.user.displayName,
+        username: data.user.username,
+        canManageUsers: data.user.canManageUsers,
         exp: data.user.exp,
       };
       setSetupPasscode('');
@@ -250,7 +261,7 @@ export function AuthScreen({
       );
       onServerAuthenticated(session);
       if (!hasAuthorizedGoogleUser && isOnline) {
-        await onSignIn(session.email);
+        await onSignIn(session.email || undefined);
       }
     } catch {
       setFormError('Serverlə əlaqə yaradıla bilmədi.');
@@ -406,16 +417,22 @@ export function AuthScreen({
                             Giriş kodu təsdiqləndi ({serverSession.displayName})
                           </p>
                           <p className="mt-1 text-emerald-800 dark:text-emerald-300">
-                            Canlı anbar və sifariş bazasını açmaq üçün{' '}
-                            <span className="font-mono font-semibold">{serverSession.email}</span>{' '}
-                            Google hesabını təsdiqləyin.
+                            {serverSession.email ? (
+                              <>
+                                Canlı anbar və sifariş bazasını açmaq üçün{' '}
+                                <span className="font-mono font-semibold">{serverSession.email}</span>{' '}
+                                Google hesabını təsdiqləyin.
+                              </>
+                            ) : (
+                              'Canlı anbar və sifariş bazasını açmaq üçün mağazaya icazəli Google hesabınızı təsdiqləyin.'
+                            )}
                           </p>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => void onSignIn(serverSession.email)}
+                          onClick={() => void onSignIn(serverSession.email || undefined)}
                           disabled={combinedBusy || !isOnline}
                           className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-blue-700 hover:bg-blue-600 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
                         >
@@ -435,17 +452,19 @@ export function AuthScreen({
                     </div>
                   ) : setupMode && !statusLoading ? (
                     <form onSubmit={handleInitialSetup} className="space-y-3.5">
-                      <div className="p-3 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg text-xs text-blue-900 dark:text-blue-200">
+                      <div className="p-3 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg text-xs text-blue-900 dark:text-blue-200 space-y-1">
                         <p className="font-semibold">İlkin Giriş Kodunu Təyin Et</p>
-                        <p className="mt-1 text-blue-800 dark:text-blue-300">
-                          <span className="font-semibold">
-                            {setupAccount === 'elman'
-                              ? `Elman (${STOREFRONT_OWNER_EMAIL})`
-                              : `Sabir (${OWNER_EMAIL})`}
+                        <p className="text-blue-800 dark:text-blue-300">
+                          İstifadəçi adı:{' '}
+                          <span className="font-mono font-bold">
+                            {setupAccount === 'elman' ? 'Elman' : 'Sabir'}
                           </span>{' '}
-                          hesabı üçün giriş kodu hələ təyin edilməyib. Kodu bir dəfə təyin edin (və
-                          ya AI Studio Secrets bölməsində <span className="font-mono">ELMAN_ACCESS_CODE</span>{' '}
-                          əlavə edin).
+                          (
+                          {setupAccount === 'elman'
+                            ? STOREFRONT_OWNER_EMAIL
+                            : OWNER_EMAIL}
+                          ). İlk giriş parolunu bir dəfə təyin edin və ya Secrets bölməsində{' '}
+                          <span className="font-mono">ELMAN_ACCESS_CODE</span> əlavə edin.
                         </p>
                       </div>
 
@@ -518,18 +537,16 @@ export function AuthScreen({
                             {formBusy ? 'Yadda saxlanılır...' : 'Kodu Yadda Saxla və GİRİŞ Et'}
                           </span>
                         </button>
-                        {authStatus?.adminConfigured ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSetupMode(false);
-                              setFormError(null);
-                            }}
-                            className="px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                          >
-                            Giriş formuna qayıt
-                          </button>
-                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSetupMode(false);
+                            setFormError(null);
+                          }}
+                          className="px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          Giriş formuna keç
+                        </button>
                       </div>
                     </form>
                   ) : (
@@ -548,7 +565,7 @@ export function AuthScreen({
                             type="text"
                             value={identifier}
                             onChange={(e) => setIdentifier(e.target.value)}
-                            placeholder="Elman və ya elman.axundov.2021@gmail.com"
+                            placeholder="Elman və ya istifadəçi adı"
                             autoComplete="username"
                             required
                             className="w-full pl-9 pr-3 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -557,12 +574,27 @@ export function AuthScreen({
                       </div>
 
                       <div className="space-y-1.5">
-                        <label
-                          htmlFor="login-passcode"
-                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                        >
-                          Giriş kodu
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="login-passcode"
+                            className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                          >
+                            Parol / Giriş kodu
+                          </label>
+                          {authStatus && !authStatus.elmanConfigured ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSetupAccount('elman');
+                                setSetupMode(true);
+                                setFormError(null);
+                              }}
+                              className="text-[11px] font-semibold text-[#165DFF] dark:text-blue-400 hover:underline cursor-pointer"
+                            >
+                              Elman üçün ilkin parol təyin et
+                            </button>
+                          ) : null}
+                        </div>
                         <div className="relative">
                           <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
@@ -570,7 +602,7 @@ export function AuthScreen({
                             type={showPasscode ? 'text' : 'password'}
                             value={passcode}
                             onChange={(e) => setPasscode(e.target.value)}
-                            placeholder="Giriş kodunu daxil edin"
+                            placeholder="Parolu daxil edin"
                             autoComplete="current-password"
                             required
                             className="w-full pl-9 pr-10 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"

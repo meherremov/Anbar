@@ -5,12 +5,25 @@ import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
-type AccountKey = 'elman' | 'admin' | 'customer';
+type AccountKey = 'elman' | 'admin' | 'panel_user' | 'customer';
 type UserRole = 'admin' | 'customer';
 
 interface StoredCredential {
   salt: string;
   hash: string;
+  updatedAt: string;
+}
+
+interface StoredAdminUser {
+  usernameKey: string;
+  username: string;
+  displayName: string;
+  email?: string;
+  roleLabel?: string;
+  active: boolean;
+  salt: string;
+  hash: string;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -26,6 +39,7 @@ interface StoredCustomer {
 interface CredentialStore {
   elman?: StoredCredential;
   admin?: StoredCredential;
+  adminUsers?: Record<string, StoredAdminUser>;
   customers?: Record<string, StoredCustomer>;
 }
 
@@ -35,6 +49,7 @@ interface SessionPayload {
   account: AccountKey;
   email: string;
   displayName: string;
+  username?: string;
   phone?: string;
   iat: number;
   exp: number;
@@ -47,6 +62,11 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_ATTEMPTS = 15;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const USERNAME_REGEX = /^[\p{L}\p{N}._ -]{2,40}$/u;
+const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const FIREBASE_PROJECT_ID = 'empyrean-interchange-h6pck';
+const GOOGLE_SECURETOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
 const SIGNING_KEY =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
@@ -55,28 +75,35 @@ const SIGNING_KEY =
 
 const revokedTokens = new Map<string, number>();
 const attemptTracker = new Map<string, { count: number; resetAt: number }>();
+let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
 
 const ADMIN_ACCOUNTS: Record<
   'elman' | 'admin',
   {
     account: 'elman' | 'admin';
+    username: string;
     email: string;
     displayName: string;
+    roleLabel: string;
     envVar: 'ELMAN_ACCESS_CODE' | 'ADMIN_ACCESS_CODE';
     aliases: string[];
   }
 > = {
   elman: {
     account: 'elman',
+    username: 'Elman',
     email: 'elman.axundov.2021@gmail.com',
     displayName: 'Elman',
+    roleLabel: 'Mağaza Sahibi',
     envVar: 'ELMAN_ACCESS_CODE',
     aliases: ['elman', 'elman axundov', 'elman.axundov.2021@gmail.com'],
   },
   admin: {
     account: 'admin',
+    username: 'Sabir',
     email: 'sabirismayil01@gmail.com',
     displayName: 'Sabir (Baş Admin)',
+    roleLabel: 'Baş Admin',
     envVar: 'ADMIN_ACCESS_CODE',
     aliases: ['admin', 'sabir', 'sabirismayil01@gmail.com'],
   },
@@ -153,6 +180,7 @@ function verifyStoredSecret(secret: string, salt: string, hash: string): boolean
 function getAccountAuthStatus(account: 'elman' | 'admin'): {
   configured: boolean;
   source: 'env' | 'claimed' | 'unconfigured';
+  updatedAt?: string;
 } {
   const envName = ADMIN_ACCOUNTS[account].envVar;
   const envVal = process.env[envName]?.trim();
@@ -162,7 +190,7 @@ function getAccountAuthStatus(account: 'elman' | 'admin'): {
   const store = readCredentialStore();
   const stored = store[account];
   if (stored?.hash && stored?.salt) {
-    return { configured: true, source: 'claimed' };
+    return { configured: true, source: 'claimed', updatedAt: stored.updatedAt };
   }
   return { configured: false, source: 'unconfigured' };
 }
@@ -179,11 +207,47 @@ function verifyAdminPasscode(account: 'elman' | 'admin', passcode: string): bool
   return verifyStoredSecret(passcode, stored.salt, stored.hash);
 }
 
+function sanitizeAdminUser(user: StoredAdminUser) {
+  return {
+    usernameKey: user.usernameKey,
+    username: user.username,
+    displayName: user.displayName,
+    ...(user.email ? { email: user.email } : {}),
+    ...(user.roleLabel ? { roleLabel: user.roleLabel } : {}),
+    active: user.active !== false,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
+
+function getBuiltInAccountSummary(
+  account: 'elman' | 'admin',
+  callerAccount: AccountKey
+) {
+  const meta = ADMIN_ACCOUNTS[account];
+  const status = getAccountAuthStatus(account);
+  const canManagePassword =
+    status.source !== 'env' &&
+    (account === 'elman' || callerAccount === 'admin');
+  return {
+    key: account,
+    username: meta.username,
+    displayName: meta.displayName,
+    email: meta.email,
+    roleLabel: meta.roleLabel,
+    configured: status.configured,
+    source: status.source,
+    updatedAt: status.updatedAt,
+    canManagePassword,
+  };
+}
+
 function signSessionToken(data: {
   role: UserRole;
   account: AccountKey;
   email: string;
   displayName: string;
+  username?: string;
   phone?: string;
 }): { token: string; payload: SessionPayload } {
   const now = Date.now();
@@ -193,6 +257,7 @@ function signSessionToken(data: {
     account: data.account,
     email: data.email,
     displayName: data.displayName,
+    ...(data.username ? { username: data.username } : {}),
     ...(data.phone ? { phone: data.phone } : {}),
     iat: now,
     exp: now + SESSION_TTL_MS,
@@ -227,6 +292,7 @@ function verifySessionToken(token: string): SessionPayload | null {
       (parsed.role !== 'admin' && parsed.role !== 'customer') ||
       (parsed.account !== 'elman' &&
         parsed.account !== 'admin' &&
+        parsed.account !== 'panel_user' &&
         parsed.account !== 'customer') ||
       typeof parsed.exp !== 'number'
     ) {
@@ -237,6 +303,99 @@ function verifySessionToken(token: string): SessionPayload | null {
     const revokedExp = revokedTokens.get(parsed.jti);
     if (typeof revokedExp === 'number') return null;
     return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGoogleSecureTokenCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedGoogleCerts && cachedGoogleCerts.expiresAt > now) {
+    return cachedGoogleCerts.certs;
+  }
+  const response = await fetch(GOOGLE_SECURETOKEN_CERTS_URL);
+  if (!response.ok) {
+    throw new Error(`Google certs fetch failed with status ${response.status}`);
+  }
+  const certs = (await response.json()) as Record<string, string>;
+  const cacheControl = response.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
+  cachedGoogleCerts = {
+    certs,
+    expiresAt: now + Math.max(60, maxAgeSec) * 1000,
+  };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<{
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+} | null> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) return null;
+
+  try {
+    const header = JSON.parse(
+      Buffer.from(headerB64, 'base64url').toString('utf8')
+    ) as { alg?: unknown; kid?: unknown };
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+      return null;
+    }
+
+    const certs = await fetchGoogleSecureTokenCerts();
+    const certPem = certs[header.kid];
+    if (!certPem) {
+      return null;
+    }
+
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const signature = Buffer.from(sigB64, 'base64url');
+    if (!verifier.verify(certPem, signature)) {
+      return null;
+    }
+
+    const payload = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf8')
+    ) as {
+      aud?: unknown;
+      iss?: unknown;
+      sub?: unknown;
+      exp?: unknown;
+      iat?: unknown;
+      auth_time?: unknown;
+      email?: unknown;
+      email_verified?: unknown;
+    };
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      payload.aud !== FIREBASE_PROJECT_ID ||
+      payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+      typeof payload.sub !== 'string' ||
+      payload.sub.length === 0 ||
+      typeof payload.exp !== 'number' ||
+      payload.exp <= nowSec ||
+      typeof payload.iat !== 'number' ||
+      payload.iat > nowSec + 300 ||
+      typeof payload.auth_time !== 'number' ||
+      payload.auth_time > nowSec + 300 ||
+      typeof payload.email !== 'string' ||
+      payload.email_verified !== true
+    ) {
+      return null;
+    }
+
+    return {
+      uid: payload.sub,
+      email: payload.email.trim().toLowerCase(),
+      emailVerified: true,
+    };
   } catch {
     return null;
   }
@@ -289,13 +448,40 @@ function extractBearerToken(req: Request): string | null {
   return match ? match[1].trim() : null;
 }
 
+function requireAdminManagerSession(req: Request, res: Response): SessionPayload | null {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Sessiya tapılmadı.' });
+    return null;
+  }
+  const payload = verifySessionToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Sessiyanın müddəti bitib və ya etibarsızdır.' });
+    return null;
+  }
+  if (
+    payload.role !== 'admin' ||
+    (payload.account !== 'admin' && payload.account !== 'elman')
+  ) {
+    res.status(403).json({
+      error: 'İstifadəçiləri idarə etmək üçün mağaza sahibi icazəsi tələb olunur.',
+    });
+    return null;
+  }
+  return payload;
+}
+
 function formatUserResponse(payload: SessionPayload) {
   return {
     role: payload.role,
     account: payload.account,
     email: payload.email,
     displayName: payload.displayName,
+    ...(payload.username ? { username: payload.username } : {}),
     ...(payload.phone ? { phone: payload.phone } : {}),
+    canManageUsers:
+      payload.role === 'admin' &&
+      (payload.account === 'admin' || payload.account === 'elman'),
     exp: payload.exp,
   };
 }
@@ -309,11 +495,14 @@ async function startServer(): Promise<void> {
   app.get('/api/auth/status', (_req: Request, res: Response) => {
     const elmanStatus = getAccountAuthStatus('elman');
     const adminStatus = getAccountAuthStatus('admin');
+    const store = readCredentialStore();
+    const customUserCount = Object.keys(store.adminUsers || {}).length;
     res.json({
       elmanConfigured: elmanStatus.configured,
       elmanSource: elmanStatus.source,
       adminConfigured: adminStatus.configured,
       adminSource: adminStatus.source,
+      customUserCount,
     });
   });
 
@@ -358,12 +547,64 @@ async function startServer(): Promise<void> {
       account,
       email: meta.email,
       displayName: meta.displayName,
+      username: meta.username,
     });
     res.status(201).json({
       token,
       user: formatUserResponse(payload),
     });
   });
+
+  app.post(
+    '/api/auth/firebase-session',
+    checkRateLimit,
+    async (req: Request, res: Response) => {
+      const body = req.body as Record<string, unknown> | undefined;
+      const bodyToken =
+        typeof body?.idToken === 'string' ? body.idToken.trim() : '';
+      const idToken = bodyToken || extractBearerToken(req) || '';
+
+      if (!idToken) {
+        res.status(400).json({ error: 'Firebase sessiya tokeni tələb olunur.' });
+        return;
+      }
+
+      const verified = await verifyFirebaseIdToken(idToken);
+      if (!verified) {
+        recordFailedAttempt(req);
+        res.status(401).json({ error: 'Google sessiyası təsdiqlənmədi.' });
+        return;
+      }
+
+      const account =
+        verified.email === ADMIN_ACCOUNTS.admin.email.toLowerCase()
+          ? 'admin'
+          : verified.email === ADMIN_ACCOUNTS.elman.email.toLowerCase()
+          ? 'elman'
+          : null;
+
+      if (!account) {
+        res.status(403).json({
+          error: 'Bu Google hesabının panel istifadəçilərini idarə etmək icazəsi yoxdur.',
+        });
+        return;
+      }
+
+      clearAttempts(req);
+      const meta = ADMIN_ACCOUNTS[account];
+      const { token, payload } = signSessionToken({
+        role: 'admin',
+        account,
+        email: meta.email,
+        displayName: meta.displayName,
+        username: meta.username,
+      });
+      res.json({
+        token,
+        user: formatUserResponse(payload),
+      });
+    }
+  );
 
   app.post('/api/auth/register', checkRateLimit, (req: Request, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
@@ -452,7 +693,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    // 1. Check explicit admin/storefront-owner account identifier match
+    // 1. Check explicit built-in admin/storefront-owner account identifier match
     const explicitAdminAccount = resolveAdminAccount(rawIdentifier);
     if (explicitAdminAccount) {
       const status = getAccountAuthStatus(explicitAdminAccount);
@@ -473,6 +714,7 @@ async function startServer(): Promise<void> {
           account: explicitAdminAccount,
           email: meta.email,
           displayName: meta.displayName,
+          username: meta.username,
         });
         res.json({
           token,
@@ -488,11 +730,60 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    // 2. If identifier is blank, check whether the entered code directly matches a configured admin/owner code
+    // 2. Check Admin Panel custom users by username or linked email
+    const store = readCredentialStore();
+    if (rawIdentifier) {
+      const normalizedId = rawIdentifier.toLowerCase();
+      const adminUsers = store.adminUsers || {};
+      const matchedPanelUser =
+        (!RESERVED_OBJECT_KEYS.has(normalizedId) &&
+        Object.prototype.hasOwnProperty.call(adminUsers, normalizedId)
+          ? adminUsers[normalizedId]
+          : undefined) ||
+        Object.values(adminUsers).find(
+          (u) => u.email && u.email.toLowerCase() === normalizedId
+        );
+
+      if (matchedPanelUser) {
+        if (matchedPanelUser.active === false) {
+          res.status(403).json({
+            error: 'Bu istifadəçi hesabı deaktiv edilib.',
+          });
+          return;
+        }
+        if (
+          verifyStoredSecret(rawPasscode, matchedPanelUser.salt, matchedPanelUser.hash)
+        ) {
+          clearAttempts(req);
+          const { token, payload } = signSessionToken({
+            role: 'admin',
+            account: 'panel_user',
+            email: matchedPanelUser.email || '',
+            displayName: matchedPanelUser.displayName || matchedPanelUser.username,
+            username: matchedPanelUser.username,
+          });
+          res.json({
+            token,
+            user: formatUserResponse(payload),
+          });
+          return;
+        }
+        recordFailedAttempt(req);
+        res.status(401).json({
+          error: 'İstifadəçi adı və ya şifrə yanlışdır.',
+        });
+        return;
+      }
+    }
+
+    // 3. If identifier is blank, check whether the entered code directly matches a configured admin/owner code
     if (!rawIdentifier) {
       const candidateOrder: Array<'admin' | 'elman'> = ['admin', 'elman'];
       for (const account of candidateOrder) {
-        if (getAccountAuthStatus(account).configured && verifyAdminPasscode(account, rawPasscode)) {
+        if (
+          getAccountAuthStatus(account).configured &&
+          verifyAdminPasscode(account, rawPasscode)
+        ) {
           clearAttempts(req);
           const meta = ADMIN_ACCOUNTS[account];
           const { token, payload } = signSessionToken({
@@ -500,6 +791,7 @@ async function startServer(): Promise<void> {
             account,
             email: meta.email,
             displayName: meta.displayName,
+            username: meta.username,
           });
           res.json({
             token,
@@ -516,10 +808,14 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    // 3. Regular customer login by email
+    // 4. Regular customer login by email
     const normalizedEmail = rawIdentifier.toLowerCase();
-    const store = readCredentialStore();
-    const customer = store.customers?.[normalizedEmail];
+    const customersMap = store.customers || {};
+    const customer =
+      !RESERVED_OBJECT_KEYS.has(normalizedEmail) &&
+      Object.prototype.hasOwnProperty.call(customersMap, normalizedEmail)
+        ? customersMap[normalizedEmail]
+        : undefined;
     if (customer && verifyStoredSecret(rawPasscode, customer.salt, customer.hash)) {
       clearAttempts(req);
       const { token, payload } = signSessionToken({
@@ -538,8 +834,287 @@ async function startServer(): Promise<void> {
 
     recordFailedAttempt(req);
     res.status(401).json({
-      error: 'E-poçt ünvanı və ya şifrə yanlışdır.',
+      error: 'İstifadəçi adı və ya şifrə yanlışdır.',
     });
+  });
+
+  app.get('/api/admin/users', (req: Request, res: Response) => {
+    const caller = requireAdminManagerSession(req, res);
+    if (!caller) return;
+
+    const store = readCredentialStore();
+    const users = Object.values(store.adminUsers || {})
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map(sanitizeAdminUser);
+
+    res.json({
+      builtInAccounts: [
+        getBuiltInAccountSummary('elman', caller.account),
+        getBuiltInAccountSummary('admin', caller.account),
+      ],
+      users,
+    });
+  });
+
+  app.post('/api/admin/users', (req: Request, res: Response) => {
+    const caller = requireAdminManagerSession(req, res);
+    if (!caller) return;
+
+    const body = req.body as Record<string, unknown> | undefined;
+    const rawUsername =
+      typeof body?.username === 'string' ? body.username.trim() : '';
+    const rawPassword =
+      typeof body?.password === 'string' ? body.password.trim() : '';
+    const displayName =
+      typeof body?.displayName === 'string'
+        ? body.displayName.trim().slice(0, 80)
+        : '';
+    const email =
+      typeof body?.email === 'string'
+        ? body.email.trim().toLowerCase().slice(0, 160)
+        : '';
+    const roleLabel =
+      typeof body?.roleLabel === 'string'
+        ? body.roleLabel.trim().slice(0, 40)
+        : '';
+
+    if (!USERNAME_REGEX.test(rawUsername)) {
+      res.status(400).json({
+        error:
+          'İstifadəçi adı 2-40 simvol olmalı (hərf, rəqəm, nöqtə, defis və alt xətt) olmalıdır.',
+      });
+      return;
+    }
+
+    if (rawPassword.length < 6 || rawPassword.length > 64) {
+      res.status(400).json({
+        error: 'Parol minimum 6, maksimum 64 simvol olmalıdır.',
+      });
+      return;
+    }
+
+    if (email && !EMAIL_REGEX.test(email)) {
+      res.status(400).json({
+        error: 'Düzgün e-poçt ünvanı daxil edin.',
+      });
+      return;
+    }
+
+    const builtInMatch = resolveAdminAccount(rawUsername);
+    if (builtInMatch === 'elman') {
+      const status = getAccountAuthStatus('elman');
+      if (status.source === 'env') {
+        res.status(409).json({
+          error:
+            'Elman hesabının parolu server Secrets (ELMAN_ACCESS_CODE) üzərindən təyin olunub.',
+        });
+        return;
+      }
+      const store = readCredentialStore();
+      store.elman = hashPasscode(rawPassword);
+      writeCredentialStore(store);
+      res.json({
+        updatedBuiltIn: 'elman',
+        builtInAccount: getBuiltInAccountSummary('elman', caller.account),
+      });
+      return;
+    }
+
+    if (builtInMatch === 'admin') {
+      res.status(409).json({
+        error:
+          'Bu istifadəçi adı əsas admin hesabı üçün qorunur. Şifrəni hesab sətrindən yeniləyin.',
+      });
+      return;
+    }
+
+    if (email && isReservedAdminEmail(email)) {
+      res.status(409).json({
+        error: 'Bu e-poçt ünvanı əsas mağaza hesablarına aiddir.',
+      });
+      return;
+    }
+
+    const usernameKey = rawUsername.toLowerCase();
+    if (RESERVED_OBJECT_KEYS.has(usernameKey)) {
+      res.status(400).json({ error: 'Bu istifadəçi adına icazə verilmir.' });
+      return;
+    }
+    const store = readCredentialStore();
+    const adminUsers = store.adminUsers || {};
+    if (Object.prototype.hasOwnProperty.call(adminUsers, usernameKey)) {
+      res.status(409).json({
+        error: 'Bu istifadəçi adı artıq mövcuddur.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const { salt, hash } = hashSecret(rawPassword);
+    const created: StoredAdminUser = {
+      usernameKey,
+      username: rawUsername,
+      displayName: displayName || rawUsername,
+      ...(email ? { email } : {}),
+      ...(roleLabel ? { roleLabel } : {}),
+      active: true,
+      salt,
+      hash,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    adminUsers[usernameKey] = created;
+    store.adminUsers = adminUsers;
+    writeCredentialStore(store);
+
+    res.status(201).json({
+      user: sanitizeAdminUser(created),
+    });
+  });
+
+  app.patch('/api/admin/users/:usernameKey', (req: Request, res: Response) => {
+    const caller = requireAdminManagerSession(req, res);
+    if (!caller) return;
+
+    const targetKey = decodeURIComponent(req.params.usernameKey || '')
+      .trim()
+      .toLowerCase();
+    const body = req.body as Record<string, unknown> | undefined;
+    const rawPassword =
+      typeof body?.password === 'string' ? body.password.trim() : '';
+
+    if (targetKey === 'elman' || targetKey === 'admin') {
+      if (targetKey === 'admin' && caller.account !== 'admin') {
+        res.status(403).json({
+          error: 'Baş admin parolunu yalnız baş admin dəyişə bilər.',
+        });
+        return;
+      }
+      const status = getAccountAuthStatus(targetKey);
+      if (status.source === 'env') {
+        res.status(409).json({
+          error: `Bu hesabın parolu server Secrets (${ADMIN_ACCOUNTS[targetKey].envVar}) üzərindən idarə olunur.`,
+        });
+        return;
+      }
+      if (rawPassword.length < 6 || rawPassword.length > 64) {
+        res.status(400).json({
+          error: 'Parol minimum 6, maksimum 64 simvol olmalıdır.',
+        });
+        return;
+      }
+      const store = readCredentialStore();
+      store[targetKey] = hashPasscode(rawPassword);
+      writeCredentialStore(store);
+      res.json({
+        builtInAccount: getBuiltInAccountSummary(targetKey, caller.account),
+      });
+      return;
+    }
+
+    if (RESERVED_OBJECT_KEYS.has(targetKey)) {
+      res.status(404).json({ error: 'İstifadəçi tapılmadı.' });
+      return;
+    }
+    const store = readCredentialStore();
+    const adminUsers = store.adminUsers || {};
+    const existing = Object.prototype.hasOwnProperty.call(adminUsers, targetKey)
+      ? adminUsers[targetKey]
+      : undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'İstifadəçi tapılmadı.' });
+      return;
+    }
+
+    if (typeof body?.password === 'string') {
+      if (rawPassword.length < 6 || rawPassword.length > 64) {
+        res.status(400).json({
+          error: 'Parol minimum 6, maksimum 64 simvol olmalıdır.',
+        });
+        return;
+      }
+      const { salt, hash } = hashSecret(rawPassword);
+      existing.salt = salt;
+      existing.hash = hash;
+    }
+
+    if (typeof body?.displayName === 'string') {
+      const nextName = body.displayName.trim().slice(0, 80);
+      existing.displayName = nextName || existing.username;
+    }
+
+    if (typeof body?.roleLabel === 'string') {
+      const nextRole = body.roleLabel.trim().slice(0, 40);
+      if (nextRole) {
+        existing.roleLabel = nextRole;
+      } else {
+        delete existing.roleLabel;
+      }
+    }
+
+    if (typeof body?.email === 'string') {
+      const nextEmail = body.email.trim().toLowerCase().slice(0, 160);
+      if (nextEmail && !EMAIL_REGEX.test(nextEmail)) {
+        res.status(400).json({ error: 'Düzgün e-poçt ünvanı daxil edin.' });
+        return;
+      }
+      if (nextEmail && isReservedAdminEmail(nextEmail)) {
+        res.status(409).json({
+          error: 'Bu e-poçt ünvanı əsas mağaza hesablarına aiddir.',
+        });
+        return;
+      }
+      if (nextEmail) {
+        existing.email = nextEmail;
+      } else {
+        delete existing.email;
+      }
+    }
+
+    if (typeof body?.active === 'boolean') {
+      existing.active = body.active;
+    }
+
+    existing.updatedAt = new Date().toISOString();
+    adminUsers[targetKey] = existing;
+    store.adminUsers = adminUsers;
+    writeCredentialStore(store);
+
+    res.json({ user: sanitizeAdminUser(existing) });
+  });
+
+  app.delete('/api/admin/users/:usernameKey', (req: Request, res: Response) => {
+    const caller = requireAdminManagerSession(req, res);
+    if (!caller) return;
+
+    const targetKey = decodeURIComponent(req.params.usernameKey || '')
+      .trim()
+      .toLowerCase();
+    if (targetKey === 'elman' || targetKey === 'admin') {
+      res.status(400).json({
+        error: 'Əsas mağaza hesabları silinə bilməz.',
+      });
+      return;
+    }
+
+    if (RESERVED_OBJECT_KEYS.has(targetKey)) {
+      res.status(404).json({ error: 'İstifadəçi tapılmadı.' });
+      return;
+    }
+
+    const store = readCredentialStore();
+    const adminUsers = store.adminUsers || {};
+    if (!Object.prototype.hasOwnProperty.call(adminUsers, targetKey)) {
+      res.status(404).json({ error: 'İstifadəçi tapılmadı.' });
+      return;
+    }
+
+    delete adminUsers[targetKey];
+    store.adminUsers = adminUsers;
+    writeCredentialStore(store);
+
+    res.json({ ok: true });
   });
 
   app.get('/api/auth/me', (req: Request, res: Response) => {

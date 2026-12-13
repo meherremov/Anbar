@@ -2060,6 +2060,71 @@ function MainApp() {
     }
   };
 
+  const ensureServerSession = useCallback(async (): Promise<ServerAuthSession | null> => {
+    if (serverAuthSession && serverAuthSession.exp > Date.now() + 60_000) {
+      return serverAuthSession;
+    }
+    if (!user || (!isAdmin && !isStorefrontCatalogOwner)) {
+      return serverAuthSession;
+    }
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/auth/firebase-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        token?: string;
+        user?: {
+          role: 'admin' | 'customer';
+          account: 'elman' | 'admin' | 'panel_user' | 'customer';
+          email: string;
+          displayName: string;
+          username?: string;
+          canManageUsers?: boolean;
+          exp: number;
+        };
+      };
+      if (!data.token || !data.user) return null;
+      const nextSession: ServerAuthSession = {
+        token: data.token,
+        role: data.user.role,
+        account: data.user.account,
+        email: data.user.email,
+        displayName: data.user.displayName,
+        username: data.user.username,
+        canManageUsers: data.user.canManageUsers,
+        exp: data.user.exp,
+      };
+      setServerAuthSession(nextSession);
+      return nextSession;
+    } catch {
+      return null;
+    }
+  }, [serverAuthSession, user, isAdmin, isStorefrontCatalogOwner]);
+
+  useEffect(() => {
+    if (
+      appRoute === 'panel' &&
+      panelLoginUnlocked &&
+      user &&
+      (isAdmin || isStorefrontCatalogOwner) &&
+      !serverAuthSession
+    ) {
+      void ensureServerSession();
+    }
+  }, [
+    appRoute,
+    panelLoginUnlocked,
+    user,
+    isAdmin,
+    isStorefrontCatalogOwner,
+    serverAuthSession,
+    ensureServerSession,
+  ]);
+
   const handleServerAuthenticated = useCallback((session: ServerAuthSession) => {
     setServerAuthSession(session);
     if (session.role === 'admin') {
@@ -2076,7 +2141,7 @@ function MainApp() {
         setActiveView('home');
         navigateAppRoute('panel');
         if (!user || !isAuthorizedStoreUser) {
-          await handleSignIn(session.email);
+          await handleSignIn(session.email || undefined);
         }
       }
     },
@@ -5826,6 +5891,8 @@ function MainApp() {
         onRequestDeleteStocktake={(stocktake) => setDeleteTargetStocktake(stocktake)}
         onAddAuthorizedUser={handleAddAuthorizedUser}
         onRequestDeleteAuthorizedUser={(authUser) => setDeleteTargetAuthUser(authUser)}
+        serverAuthSession={serverAuthSession}
+        onEnsureServerSession={ensureServerSession}
         publicProducts={
           isStorefrontCatalogOwner
             ? publicProducts

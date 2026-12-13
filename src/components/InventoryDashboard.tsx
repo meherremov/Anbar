@@ -87,6 +87,7 @@ import {
 import { exportCatalogCsv, exportCatalogXlsx } from '../utils/catalogExport';
 import type { AppTheme } from '../utils/theme';
 import { AdminAnalyticsView } from './AdminAnalyticsView';
+import type { ServerAuthSession } from './AuthScreen';
 import { AuthorizedUsersPanel } from './AuthorizedUsersPanel';
 import { CampaignsModule } from './CampaignsModule';
 import { CategoriesBrandsModule } from './CategoriesBrandsModule';
@@ -177,6 +178,8 @@ interface InventoryDashboardProps {
   onRequestDeleteStocktake: (stocktake: StocktakeRecord) => void;
   onAddAuthorizedUser: (email: string, label?: string) => Promise<void>;
   onRequestDeleteAuthorizedUser: (authUser: AuthorizedUser) => void;
+  serverAuthSession?: ServerAuthSession | null;
+  onEnsureServerSession?: () => Promise<ServerAuthSession | null>;
   publicProducts: PublicProduct[];
   publicOrders: PublicOrder[];
   promoCodes: PromoCodeRecord[];
@@ -381,6 +384,8 @@ export function InventoryDashboard({
   onRequestDeleteStocktake,
   onAddAuthorizedUser,
   onRequestDeleteAuthorizedUser,
+  serverAuthSession,
+  onEnsureServerSession,
   publicProducts,
   publicOrders,
   promoCodes,
@@ -420,6 +425,7 @@ export function InventoryDashboard({
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [newYearToggleBusy, setNewYearToggleBusy] = useState<boolean>(false);
   const [warehouseOpen, setWarehouseOpen] = useState<boolean>(true);
+  const canManagePanelUsers = isAdmin || Boolean(isStorefrontCatalogOwner);
   const newYearThemeEnabled = storefrontMeta.newYearThemeEnabled !== false;
   const handleToggleNewYearThemeClick = async () => {
     if (newYearToggleBusy) return;
@@ -1422,7 +1428,7 @@ export function InventoryDashboard({
           ) : null}
         </div>
 
-        {isAdmin ? (
+        {canManagePanelUsers ? (
           <button
             type="button"
             onClick={() => handleNavSelect('users')}
@@ -1436,9 +1442,11 @@ export function InventoryDashboard({
               <Users className="w-4 h-4 shrink-0" />
               <span className="truncate">İstifadəçilər</span>
             </span>
-            <span className="font-mono tabular-nums text-xs opacity-75">
-              {authorizedUsers.length + 1}
-            </span>
+            {isAdmin ? (
+              <span className="font-mono tabular-nums text-xs opacity-75">
+                {authorizedUsers.length + 1}
+              </span>
+            ) : null}
           </button>
         ) : null}
 
@@ -1743,7 +1751,8 @@ export function InventoryDashboard({
                   <UserCircle2 className="w-5 h-5" />
                 </span>
                 <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 hidden sm:inline max-w-[120px] truncate">
-                  {isAdmin ? 'Admin' : userEmail.split('@')[0]}
+                  {serverAuthSession?.username ||
+                    (isAdmin ? 'Admin' : userEmail.split('@')[0])}
                 </span>
                 <ChevronDown className="w-4 h-4 text-slate-500 dark:text-slate-400" />
               </button>
@@ -1752,7 +1761,8 @@ export function InventoryDashboard({
                 <div className="absolute right-0 mt-2 w-60 bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl py-2 z-30">
                   <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800">
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      {isAdmin ? 'Mağaza Administratoru' : 'Kassir / İstifadəçi'}
+                      {serverAuthSession?.displayName ||
+                        (isAdmin ? 'Mağaza Administratoru' : 'Kassir / İstifadəçi')}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       {userEmail}
@@ -1846,9 +1856,12 @@ export function InventoryDashboard({
               onOpenPinSetup={onOpenPinSetup}
               onLockNow={onLockNow}
             />
-          ) : activeView === 'users' && isAdmin ? (
+          ) : activeView === 'users' && canManagePanelUsers ? (
             <AuthorizedUsersPanel
+              isAdmin={isAdmin}
               authorizedUsers={authorizedUsers}
+              serverSession={serverAuthSession ?? null}
+              onEnsureServerSession={onEnsureServerSession}
               onAddUser={onAddAuthorizedUser}
               onRequestDeleteUser={onRequestDeleteAuthorizedUser}
             />
