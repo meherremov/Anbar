@@ -122,6 +122,7 @@ export function AuthorizedUsersPanel({
         return;
       }
       const res = await fetch('/api/admin/users', {
+        credentials: 'include',
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -228,6 +229,7 @@ export function AuthorizedUsersPanel({
 
       const res = await fetch('/api/admin/users', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
@@ -307,6 +309,7 @@ export function AuthorizedUsersPanel({
 
       const res = await fetch(`/api/admin/users/${encodeURIComponent(targetKey)}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
@@ -346,6 +349,7 @@ export function AuthorizedUsersPanel({
         `/api/admin/users/${encodeURIComponent(userItem.usernameKey)}`,
         {
           method: 'PATCH',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
@@ -385,6 +389,7 @@ export function AuthorizedUsersPanel({
         `/api/admin/users/${encodeURIComponent(usernameKey)}`,
         {
           method: 'DELETE',
+          credentials: 'include',
           headers: { Authorization: `Bearer ${token}` },
         }
       );

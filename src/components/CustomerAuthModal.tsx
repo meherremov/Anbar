@@ -29,12 +29,10 @@ export function CustomerAuthModal({
 }: CustomerAuthModalProps) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
 
-  // Login form state
   const [identifier, setIdentifier] = useState('');
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
 
-  // Register form state
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -46,12 +44,23 @@ export function CustomerAuthModal({
 
   if (!isOpen) return null;
 
+  const isEmbeddedFrame = (() => {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
+
   const handleLoginSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     setError(null);
+
+    const trimmedId = identifier.trim();
     const trimmedCode = passcode.trim();
-    if (!trimmedCode) {
-      setError('Şifrə və ya giriş kodunu daxil edin.');
+    if (!trimmedId || !trimmedCode) {
+      setError('E-poçt ünvanı (və ya istifadəçi adı) və şifrəni daxil edin.');
       return;
     }
 
@@ -59,9 +68,10 @@ export function CustomerAuthModal({
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          identifier: identifier.trim(),
+          identifier: trimmedId,
           passcode: trimmedCode,
         }),
       });
@@ -109,6 +119,7 @@ export function CustomerAuthModal({
 
   const handleRegisterSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     setError(null);
 
     if (displayName.trim().length < 2) {
@@ -128,6 +139,7 @@ export function CustomerAuthModal({
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           displayName: displayName.trim(),
@@ -189,14 +201,6 @@ export function CustomerAuthModal({
     }
   };
 
-  const isEmbeddedFrame = (() => {
-    try {
-      return typeof window !== 'undefined' && window.self !== window.top;
-    } catch {
-      return true;
-    }
-  })();
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
@@ -217,7 +221,7 @@ export function CustomerAuthModal({
               Məktəbli · Hesaba Giriş
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Sifarişləriniz və şəxsi hesabınız üçün daxil olun
+              Müştəri və admin hesabları üçün təhlükəsiz giriş
             </p>
           </div>
           <button
@@ -285,6 +289,24 @@ export function CustomerAuthModal({
 
           {tab === 'login' ? (
             <>
+              <button
+                type="button"
+                onClick={() => void handleGoogleClick()}
+                disabled={busy}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-slate-800 dark:text-white bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#172554] dark:hover:border-blue-400 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <ShieldCheck className="w-4 h-4 text-[#165DFF]" />
+                <span>{busy ? 'Yoxlanılır...' : 'Google (Gmail) ilə 1-Klik Giriş'}</span>
+              </button>
+
+              <div className="relative py-0.5 flex items-center">
+                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                <span className="shrink mx-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                  və ya
+                </span>
+                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+              </div>
+
               <form onSubmit={handleLoginSubmit} className="space-y-3.5">
                 <div className="space-y-1.5">
                   <label
@@ -300,8 +322,9 @@ export function CustomerAuthModal({
                       type="text"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder="E-poçt ünvanınız"
+                      placeholder="E-poçt və ya istifadəçi adı"
                       autoComplete="username"
+                      required
                       className="w-full pl-9 pr-3 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#172554] dark:focus:ring-blue-500"
                     />
                   </div>
@@ -312,7 +335,7 @@ export function CustomerAuthModal({
                     htmlFor="cust-login-pass"
                     className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                   >
-                    Şifrə / Giriş kodu
+                    Şifrə
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -347,27 +370,9 @@ export function CustomerAuthModal({
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold tracking-wide text-white bg-[#172554] hover:bg-[#1E3A8A] disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
                 >
                   <LogIn className="w-4 h-4" />
-                  <span>{busy ? 'Yoxlanılır...' : 'GİRİŞ'}</span>
+                  <span>{busy ? 'Yoxlanılır...' : 'Daxil Ol'}</span>
                 </button>
               </form>
-
-              <div className="relative py-1 flex items-center">
-                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                <span className="shrink mx-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                  və ya
-                </span>
-                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void handleGoogleClick()}
-                disabled={busy}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#172554] dark:hover:border-blue-400 rounded-lg transition-colors cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4 text-[#165DFF]" />
-                <span>Google ilə daxil ol</span>
-              </button>
             </>
           ) : (
             <form onSubmit={handleRegisterSubmit} className="space-y-3">

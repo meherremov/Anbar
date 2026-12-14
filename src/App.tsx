@@ -39,9 +39,9 @@ import { ScreenLockOverlay } from './components/ScreenLockOverlay';
 import { type SaveStocktakePayload } from './components/StocktakeModule';
 import {
   auth,
+  createGoogleAuthProvider,
   db,
   formatGoogleSignInError,
-  googleProvider,
   handleFirestoreError,
   OperationType,
   OWNER_EMAIL,
@@ -420,7 +420,7 @@ function MainApp() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [serverAuthSession, setServerAuthSession] =
     useState<ServerAuthSession | null>(null);
-  const [panelLoginUnlocked, setPanelLoginUnlocked] = useState<boolean>(false);
+  const [panelSwitchLocked, setPanelSwitchLocked] = useState<boolean>(false);
 
   const [products, setProducts] = useState<Product[]>([]);
   const productsRef = useRef<Product[]>(products);
@@ -658,6 +658,52 @@ function MainApp() {
 
   const isAuthorizedStoreUser =
     Boolean(user) && Boolean(user?.emailVerified) && (isAdmin || isAllowlistedUser);
+
+  const panelLoginUnlocked =
+    Boolean(user) && isAuthorizedStoreUser && !panelSwitchLocked;
+
+  useEffect(() => {
+    let active = true;
+    const restoreSession = async () => {
+      try {
+        const res = await fetch('/api/auth/me', {
+          credentials: 'include',
+        });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          token?: string;
+          user?: {
+            role?: 'admin' | 'customer';
+            account: 'elman' | 'admin' | 'panel_user' | 'customer';
+            email: string;
+            displayName: string;
+            username?: string;
+            canManageUsers?: boolean;
+            phone?: string;
+            exp: number;
+          };
+        };
+        if (!active || !data.token || !data.user) return;
+        setServerAuthSession({
+          token: data.token,
+          role: data.user.role === 'admin' ? 'admin' : 'customer',
+          account: data.user.account,
+          email: data.user.email || '',
+          displayName: data.user.displayName,
+          username: data.user.username,
+          canManageUsers: data.user.canManageUsers,
+          phone: data.user.phone,
+          exp: data.user.exp,
+        });
+      } catch {
+        // Offline or no active cookie session
+      }
+    };
+    void restoreSession();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (
@@ -2048,27 +2094,20 @@ function MainApp() {
       setAuthError(null);
       setAuthBusy(true);
       try {
-        if (loginHintEmail) {
-          googleProvider.setCustomParameters({
-            prompt: 'select_account',
-            login_hint: loginHintEmail,
-          });
-        } else {
-          googleProvider.setCustomParameters({ prompt: 'select_account' });
-        }
-        await signInWithPopup(auth, googleProvider);
-        setPanelLoginUnlocked(true);
+        const provider = createGoogleAuthProvider(loginHintEmail);
+        await signInWithPopup(auth, provider);
+        setPanelSwitchLocked(false);
         setActiveView('home');
         return true;
       } catch (err) {
         const details = formatGoogleSignInError(err);
-        console.error('Google Sign-In failed:', details.code || 'unknown', err);
+        if (!details.isCancelled) {
+          console.error('Google Sign-In failed:', details.code || 'unknown', err);
+        }
         if (
           options?.autoAfterPasscode &&
           (details.isPopupBlocked || details.code === 'auth/cancelled-popup-request')
         ) {
-          // Browser expired user activation after async passcode check; the green card
-          // already prompts the user to click "İcazəli Google Hesabı ilə Paneli Aç" directly.
           return false;
         }
         setAuthError(details.message);
@@ -2100,6 +2139,7 @@ function MainApp() {
         const idToken = await user.getIdToken();
         const res = await fetch('/api/auth/firebase-session', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken }),
         });
@@ -2162,7 +2202,7 @@ function MainApp() {
   const handleServerAuthenticated = useCallback((session: ServerAuthSession) => {
     setServerAuthSession(session);
     if (session.role === 'admin') {
-      setPanelLoginUnlocked(true);
+      setPanelSwitchLocked(false);
       setActiveView('home');
     }
   }, []);
@@ -2171,18 +2211,12 @@ function MainApp() {
     async (session: ServerAuthSession) => {
       setServerAuthSession(session);
       if (session.role === 'admin') {
-        setPanelLoginUnlocked(true);
+        setPanelSwitchLocked(false);
         setActiveView('home');
         navigateAppRoute('panel');
-        if (!user || !isAuthorizedStoreUser) {
-          await handleSignIn(
-            session.account === 'admin' ? session.email || undefined : undefined,
-            { autoAfterPasscode: true }
-          );
-        }
       }
     },
-    [user, isAuthorizedStoreUser, handleSignIn]
+    []
   );
 
   const handleCustomerGoogleSignIn = useCallback(async (): Promise<{
@@ -2194,12 +2228,15 @@ function MainApp() {
     }
     googleSignInInFlightRef.current = true;
     try {
-      googleProvider.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(auth, googleProvider);
+      const provider = createGoogleAuthProvider();
+      await signInWithPopup(auth, provider);
+      setPanelSwitchLocked(false);
       return { ok: true };
     } catch (err) {
       const details = formatGoogleSignInError(err);
-      console.error('Customer Google Sign-In failed:', details.code || 'unknown', err);
+      if (!details.isCancelled) {
+        console.error('Customer Google Sign-In failed:', details.code || 'unknown', err);
+      }
       return {
         ok: false,
         error: details.message,
@@ -2210,31 +2247,29 @@ function MainApp() {
   }, []);
 
   const handleSwitchPanelUser = useCallback(() => {
-    setPanelLoginUnlocked(false);
+    setPanelSwitchLocked(true);
     setActiveView('home');
     setIsScreenLocked(false);
-    if (serverAuthSession?.token) {
-      const tokenToRevoke = serverAuthSession.token;
-      setServerAuthSession(null);
-      void fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${tokenToRevoke}` },
-      }).catch(() => {});
-    }
+    const tokenToRevoke = serverAuthSession?.token;
+    setServerAuthSession(null);
+    void fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: tokenToRevoke ? { Authorization: `Bearer ${tokenToRevoke}` } : undefined,
+    }).catch(() => {});
   }, [serverAuthSession?.token]);
 
   const handleSignOut = async () => {
     setAuthError(null);
-    setPanelLoginUnlocked(false);
+    setPanelSwitchLocked(false);
     setActiveView('home');
-    if (serverAuthSession?.token) {
-      const tokenToRevoke = serverAuthSession.token;
-      setServerAuthSession(null);
-      void fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${tokenToRevoke}` },
-      }).catch(() => {});
-    }
+    const tokenToRevoke = serverAuthSession?.token;
+    setServerAuthSession(null);
+    void fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: tokenToRevoke ? { Authorization: `Bearer ${tokenToRevoke}` } : undefined,
+    }).catch(() => {});
     if (user) {
       try {
         window.localStorage.removeItem(`${ALLOWLIST_CACHE_PREFIX}${user.uid}`);
@@ -5780,19 +5815,27 @@ function MainApp() {
     ]
   );
 
-  const storefrontCustomerUser =
-    serverAuthSession?.role === 'customer'
-      ? {
-          displayName: serverAuthSession.displayName,
-          email: serverAuthSession.email,
-          phone: serverAuthSession.phone,
-        }
-      : user && !isAuthorizedStoreUser
-      ? {
-          displayName: user.displayName || user.email || 'Müştəri',
-          email: user.email || '',
-        }
-      : null;
+  const storefrontCustomerUser = serverAuthSession
+    ? {
+        displayName: serverAuthSession.displayName,
+        email: serverAuthSession.email,
+        phone: serverAuthSession.phone,
+        isAdminStaff: serverAuthSession.role === 'admin',
+      }
+    : user
+    ? {
+        displayName:
+          user.displayName ||
+          (isAdmin
+            ? 'Sabir (Admin)'
+            : isStorefrontCatalogOwner
+            ? 'Elman (Admin)'
+            : user.email) ||
+          'İstifadəçi',
+        email: user.email || '',
+        isAdminStaff: isAuthorizedStoreUser,
+      }
+    : null;
 
   if (appRoute === 'site') {
     return (
@@ -5837,10 +5880,11 @@ function MainApp() {
           onToggleTheme={toggleTheme}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
+          onClearAuthError={() => setAuthError(null)}
           onServerAuthenticated={handleServerAuthenticated}
           onClearServerSession={() => {
             setServerAuthSession(null);
-            setPanelLoginUnlocked(false);
+            setPanelSwitchLocked(false);
           }}
           onOpenPublicSite={() => navigateAppRoute('site')}
         />

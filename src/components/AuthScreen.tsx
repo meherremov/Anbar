@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   CheckCircle2,
   ExternalLink,
   Eye,
@@ -57,10 +58,13 @@ interface AuthScreenProps {
     options?: { autoAfterPasscode?: boolean }
   ) => Promise<boolean> | Promise<void> | void;
   onSignOut: () => void;
+  onClearAuthError?: () => void;
   onServerAuthenticated: (session: ServerAuthSession) => void;
   onClearServerSession: () => void;
   onOpenPublicSite?: () => void;
 }
+
+type AuthTab = 'google' | 'password';
 
 export function AuthScreen({
   unauthorizedEmail,
@@ -73,6 +77,7 @@ export function AuthScreen({
   onToggleTheme,
   onSignIn,
   onSignOut,
+  onClearAuthError,
   onServerAuthenticated,
   onClearServerSession,
   onOpenPublicSite,
@@ -80,6 +85,7 @@ export function AuthScreen({
   const [imageError, setImageError] = useState(false);
   const isOnline = useOnlineStatus();
 
+  const [activeTab, setActiveTab] = useState<AuthTab>('google');
   const [statusLoading, setStatusLoading] = useState(true);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
 
@@ -100,17 +106,13 @@ export function AuthScreen({
     let active = true;
     const fetchStatus = async () => {
       try {
-        const res = await fetch('/api/auth/status');
+        const res = await fetch('/api/auth/status', { credentials: 'include' });
         if (!res.ok) return;
         const data = (await res.json()) as AuthStatusResponse;
         if (!active) return;
         setAuthStatus(data);
-        if (!data.elmanConfigured) {
-          setSetupMode(true);
-          setSetupAccount('elman');
-        }
       } catch {
-        // Offline or server unavailable; Google Sign-In fallback remains available
+        // Offline or server unavailable; Google Sign-In remains primary
       } finally {
         if (active) setStatusLoading(false);
       }
@@ -124,10 +126,11 @@ export function AuthScreen({
   const handlePasscodeLogin = async (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
+    onClearAuthError?.();
     const trimmedId = identifier.trim();
     const trimmedCode = passcode.trim();
     if (!trimmedId || !trimmedCode) {
-      setFormError('İstifadəçi adı və giriş kodunu daxil edin.');
+      setFormError('İstifadəçi adı və şifrəni daxil edin.');
       return;
     }
 
@@ -135,6 +138,7 @@ export function AuthScreen({
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           identifier: trimmedId,
@@ -147,7 +151,8 @@ export function AuthScreen({
         account?: 'elman' | 'admin';
         token?: string;
         user?: {
-          account: 'elman' | 'admin' | 'panel_user';
+          role?: 'admin' | 'customer';
+          account: 'elman' | 'admin' | 'panel_user' | 'customer';
           email: string;
           displayName: string;
           username?: string;
@@ -163,12 +168,12 @@ export function AuthScreen({
           setFormError(null);
           return;
         }
-        setFormError(data.error || 'İstifadəçi adı və ya giriş kodu yanlışdır.');
+        setFormError(data.error || 'İstifadəçi adı və ya şifrə yanlışdır.');
         return;
       }
 
-      if (!data.token || !data.user) {
-        setFormError('Giriş cavabı natamam oldu. Yenidən cəhd edin.');
+      if (!data.token || !data.user || data.user.role !== 'admin') {
+        setFormError('Bu hesabın idarəetmə panelinə giriş icazəsi yoxdur.');
         return;
       }
 
@@ -184,12 +189,6 @@ export function AuthScreen({
       };
       setPasscode('');
       onServerAuthenticated(session);
-      if (!hasAuthorizedGoogleUser && isOnline) {
-        await onSignIn(
-          session.account === 'admin' ? session.email || undefined : undefined,
-          { autoAfterPasscode: true }
-        );
-      }
     } catch {
       setFormError('Serverlə əlaqə yaradıla bilmədi. Zəhmət olmasa yenidən cəhd edin.');
     } finally {
@@ -200,14 +199,15 @@ export function AuthScreen({
   const handleInitialSetup = async (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
+    onClearAuthError?.();
     const code = setupPasscode.trim();
     const confirm = setupConfirm.trim();
     if (code.length < 6) {
-      setFormError('Giriş kodu minimum 6 simvol olmalıdır.');
+      setFormError('Şifrə minimum 6 simvol olmalıdır.');
       return;
     }
     if (code !== confirm) {
-      setFormError('Daxil edilən kodlar uyğun gəlmir.');
+      setFormError('Daxil edilən şifrələr uyğun gəlmir.');
       return;
     }
 
@@ -215,6 +215,7 @@ export function AuthScreen({
     try {
       const res = await fetch('/api/auth/setup', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           identifier: setupAccount,
@@ -234,13 +235,8 @@ export function AuthScreen({
         };
       };
 
-      if (!res.ok) {
-        setFormError(data.error || 'İlkin kod yadda saxlanılmadı.');
-        return;
-      }
-
-      if (!data.token || !data.user) {
-        setFormError('Giriş cavabı natamam oldu.');
+      if (!res.ok || !data.token || !data.user) {
+        setFormError(data.error || 'İlkin şifrə yadda saxlanılmadı.');
         return;
       }
 
@@ -267,12 +263,6 @@ export function AuthScreen({
           : prev
       );
       onServerAuthenticated(session);
-      if (!hasAuthorizedGoogleUser && isOnline) {
-        await onSignIn(
-          session.account === 'admin' ? session.email || undefined : undefined,
-          { autoAfterPasscode: true }
-        );
-      }
     } catch {
       setFormError('Serverlə əlaqə yaradıla bilmədi.');
     } finally {
@@ -281,15 +271,16 @@ export function AuthScreen({
   };
 
   const handleSwitchAccount = async () => {
-    if (serverSession?.token) {
-      try {
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${serverSession.token}` },
-        });
-      } catch {
-        // Ignore network errors
-      }
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: serverSession?.token
+          ? { Authorization: `Bearer ${serverSession.token}` }
+          : undefined,
+      });
+    } catch {
+      // Ignore network errors
     }
     onClearServerSession();
     setFormError(null);
@@ -303,6 +294,13 @@ export function AuthScreen({
       return true;
     }
   })();
+
+  const expectedGoogleHint =
+    serverSession?.account === 'admin'
+      ? OWNER_EMAIL
+      : serverSession?.account === 'elman'
+      ? STOREFRONT_OWNER_EMAIL
+      : undefined;
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] dark:bg-[#080E1A] flex flex-col transition-colors">
@@ -349,10 +347,10 @@ export function AuthScreen({
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-6 py-10">
-        <div className="w-full max-w-5xl bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden grid grid-cols-1 lg:grid-cols-2 items-stretch">
-          {/* Left Panel: GİRİŞ Form */}
-          <div className="p-8 sm:p-11 flex flex-col justify-between gap-7">
+      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-8 sm:py-10">
+        <div className="w-full max-w-5xl bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden grid grid-cols-1 lg:grid-cols-2 items-stretch shadow-xs">
+          {/* Left Panel: Clean Dual-Mode Auth Card */}
+          <div className="p-7 sm:p-11 flex flex-col justify-between gap-7">
             <div className="space-y-2.5">
               <p className="text-[11px] font-mono uppercase tracking-widest text-[#165DFF] dark:text-blue-400 font-semibold">
                 İdarəetmə Paneli · GİRİŞ
@@ -361,138 +359,261 @@ export function AuthScreen({
                 Admin Panelinə Giriş
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-md">
-                Kataloq, qiymətlər, anbar qalığı və onlayn sifarişləri idarə etmək üçün hesabınıza
-                daxil olun.
+                Kataloq, qiymətlər, anbar qalığı və onlayn sifarişləri idarə etmək üçün
+                hesabınıza daxil olun.
               </p>
             </div>
 
             <div className="space-y-4">
+              {!isOnline ? (
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 rounded-lg text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                  <WifiOff className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    İnternet bağlantısı yoxdur. Canlı məlumat bazasına qoşulmaq üçün internet
+                    bağlantısı lazımdır.
+                  </span>
+                </div>
+              ) : null}
+
               {unauthorizedEmail ? (
-                <div className="p-4 bg-red-50/80 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-xl space-y-3">
+                <div className="p-4 bg-red-50/90 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-xl space-y-3">
                   <div className="flex items-start gap-2.5 text-red-900 dark:text-red-200">
                     <ShieldAlert className="w-5 h-5 text-red-700 dark:text-red-400 shrink-0 mt-0.5" />
                     <div className="text-xs leading-relaxed">
-                      <p className="font-semibold">Giriş məhdudlaşdırılıb</p>
+                      <p className="font-semibold">Bu Google hesabının giriş icazəsi yoxdur</p>
                       <p className="mt-1 text-red-800 dark:text-red-300">
-                        Hal-hazırda <span className="font-mono">{unauthorizedEmail}</span> Google
-                        hesabı ilə daxil olmusunuz. Bu hesab mağaza sahibi ({OWNER_EMAIL})
-                        tərəfindən &ldquo;İcazəli hesablar&rdquo; siyahısına əlavə edilməyib.
+                        Hal-hazırda <span className="font-mono font-semibold">{unauthorizedEmail}</span>{' '}
+                        hesabı aktivdir. Panel üçün{' '}
+                        <span className="font-mono font-semibold">{OWNER_EMAIL}</span>,{' '}
+                        <span className="font-mono font-semibold">{STOREFRONT_OWNER_EMAIL}</span>{' '}
+                        və ya icazəli Gmail hesabı ilə daxil olun.
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onSignOut}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-red-800 dark:text-red-200 bg-white dark:bg-slate-900 border border-red-300 dark:border-red-800 hover:bg-red-100 dark:hover:bg-red-950 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    <span>Hesabdan çıx və düzgün hesabla daxil ol</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void onSignOut()}
+                      disabled={combinedBusy}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-600 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Çıx və başqa Gmail seç</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {authError || formError ? (
+                <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-lg text-xs text-red-700 dark:text-red-300 space-y-2">
+                  <p>{formError || authError}</p>
+                  {isEmbeddedFrame && typeof window !== 'undefined' ? (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 font-semibold text-blue-700 dark:text-blue-300 hover:underline"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Saytı yeni brauzer pəncərəsində aç</span>
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Step 2 after server password login when Google cloud session is not active yet */}
+              {serverSession && !hasAuthorizedGoogleUser ? (
+                <div className="p-4 sm:p-5 bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-xl space-y-4">
+                  <div className="flex items-start gap-3 text-emerald-950 dark:text-emerald-100">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="text-xs leading-relaxed space-y-1">
+                      <p className="font-bold text-sm">
+                        Şifrə təsdiqləndi · {serverSession.displayName}
+                      </p>
+                      <p className="text-emerald-900 dark:text-emerald-200">
+                        Canlı anbar və sifariş məlumatlarını açmaq üçün icazəli Google
+                        hesabınızı (
+                        <span className="font-mono font-semibold">
+                          {expectedGoogleHint || `${OWNER_EMAIL} / ${STOREFRONT_OWNER_EMAIL}`}
+                        </span>
+                        ) aşağıdakı düymə ilə təsdiqləyin.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void onSignIn(expectedGoogleHint)}
+                      disabled={combinedBusy || !isOnline}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#172554] hover:bg-[#1E3A8A] dark:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>
+                        {busy ? 'Qoşulur...' : 'Google ilə Bulud Bazasını Qoş'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleSwitchAccount()}
+                      disabled={combinedBusy}
+                      className="px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      Başqa hesabla giriş
+                    </button>
+                  </div>
+
+                  {isEmbeddedFrame && typeof window !== 'undefined' ? (
+                    <div className="pt-2 border-t border-emerald-200/80 dark:border-emerald-900/60 flex items-center justify-between gap-2 text-[11px] text-emerald-900 dark:text-emerald-200">
+                      <span>Pop-up açılmırsa:</span>
+                      <a
+                        href={window.location.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-blue-700 dark:text-blue-300 hover:underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Yeni pəncərədə aç</span>
+                      </a>
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <>
-                  {authError || formError ? (
-                    <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-lg text-xs text-red-700 dark:text-red-300 space-y-2">
-                      <p>{formError || authError}</p>
-                      {!formError && authError && isEmbeddedFrame && typeof window !== 'undefined' ? (
-                        <a
-                          href={window.location.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 font-semibold text-blue-700 dark:text-blue-300 hover:underline"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Saytı yeni brauzer pəncərəsində aç</span>
-                        </a>
+                  {/* Clean 2-tab mode switcher */}
+                  <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('google');
+                        setFormError(null);
+                        onClearAuthError?.();
+                      }}
+                      className={`py-2 px-3 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                        activeTab === 'google'
+                          ? 'bg-white dark:bg-[#16223A] text-[#0D1A30] dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-[#0D1A30] dark:hover:text-white'
+                      }`}
+                    >
+                      Google ilə Giriş
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('password');
+                        setFormError(null);
+                        onClearAuthError?.();
+                      }}
+                      className={`py-2 px-3 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                        activeTab === 'password'
+                          ? 'bg-white dark:bg-[#16223A] text-[#0D1A30] dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-[#0D1A30] dark:hover:text-white'
+                      }`}
+                    >
+                      İstifadəçi adı / Parol
+                    </button>
+                  </div>
+
+                  {activeTab === 'google' ? (
+                    <div className="space-y-4">
+                      {hasAuthorizedGoogleUser && authorizedGoogleEmail ? (
+                        <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-lg text-xs text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2">
+                          <span className="truncate">
+                            Hazır Google hesabı:{' '}
+                            <span className="font-mono font-semibold">
+                              {authorizedGoogleEmail}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void onSignOut()}
+                            className="shrink-0 font-semibold text-red-700 dark:text-red-400 hover:underline cursor-pointer"
+                          >
+                            Çıxış
+                          </button>
+                        </div>
                       ) : null}
-                    </div>
-                  ) : null}
 
-                  {!isOnline ? (
-                    <div className="p-3 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 rounded-lg text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                      <WifiOff className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>
-                        İnternet bağlantısı yoxdur. Canlı məlumat bazası üçün internet bağlantısı
-                        lazımdır.
-                      </span>
-                    </div>
-                  ) : null}
-
-                  {hasAuthorizedGoogleUser && authorizedGoogleEmail ? (
-                    <div className="p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
-                      <span className="truncate">
-                        Google bağlantısı hazırdır:{' '}
-                        <span className="font-mono font-semibold text-slate-900 dark:text-white">
-                          {authorizedGoogleEmail}
-                        </span>
-                      </span>
                       <button
                         type="button"
-                        onClick={onSignOut}
-                        className="shrink-0 text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                        onClick={() => void onSignIn()}
+                        disabled={combinedBusy || !isOnline}
+                        className="w-full inline-flex items-center justify-center gap-2.5 px-6 py-3.5 text-sm font-bold text-white bg-[#172554] hover:bg-[#1E3A8A] dark:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-60 rounded-xl shadow-xs transition-colors cursor-pointer"
                       >
-                        Dəyiş
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>
+                          {busy ? 'Giriş edilir...' : 'Google (Gmail) ilə Daxil Ol'}
+                        </span>
                       </button>
-                    </div>
-                  ) : null}
 
-                  {serverSession ? (
-                    <div className="p-4 bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-xl space-y-3">
-                      <div className="flex items-start gap-2.5 text-emerald-900 dark:text-emerald-200">
-                        <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                        <div className="text-xs leading-relaxed">
-                          <p className="font-bold">
-                            Giriş kodu təsdiqləndi ({serverSession.displayName})
-                          </p>
-                          <p className="mt-1 text-emerald-800 dark:text-emerald-300">
-                            Canlı anbar və sifariş bazasını açmaq üçün mağazaya icazəli Google
-                            hesabınızla (<span className="font-mono font-semibold">sabirismayil01@gmail.com</span>{' '}
-                            və ya icazəli Gmail) qoşulmanı təsdiqləyin.
-                          </p>
+                      {/* Quick 1-click admin account hints */}
+                      <div className="p-3.5 bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 rounded-lg space-y-2.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Sürətli Admin Seçimi
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void onSignIn(OWNER_EMAIL)}
+                            disabled={combinedBusy || !isOnline}
+                            className="flex items-center justify-between gap-2 px-3 py-2 text-left bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 hover:border-[#165DFF] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[#0D1A30] dark:text-white">
+                                Sabir · Baş Admin
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                {OWNER_EMAIL}
+                              </div>
+                            </div>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void onSignIn(STOREFRONT_OWNER_EMAIL)}
+                            disabled={combinedBusy || !isOnline}
+                            className="flex items-center justify-between gap-2 px-3 py-2 text-left bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 hover:border-[#165DFF] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[#0D1A30] dark:text-white">
+                                Elman · Mağaza Sahibi
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                {STOREFRONT_OWNER_EMAIL}
+                              </div>
+                            </div>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          </button>
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void onSignIn(
-                              serverSession.account === 'admin'
-                                ? serverSession.email || undefined
-                                : undefined
-                            )
-                          }
-                          disabled={combinedBusy || !isOnline}
-                          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-blue-700 hover:bg-blue-600 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
-                        >
-                          <ShieldCheck className="w-4 h-4" />
-                          <span>
-                            {busy ? 'Təsdiqlənir...' : 'İcazəli Google Hesabı ilə Paneli Aç'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleSwitchAccount()}
-                          className="px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                        >
-                          Başqa hesabla giriş
-                        </button>
-                      </div>
+
+                      {isEmbeddedFrame && typeof window !== 'undefined' ? (
+                        <div className="p-3 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 rounded-lg flex items-center justify-between gap-3 text-xs text-blue-900 dark:text-blue-200">
+                          <span>Daxili önizləmə pəncərəsində pop-up açılmasa:</span>
+                          <a
+                            href={window.location.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-bold text-[#165DFF] dark:text-blue-300 hover:underline shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Yeni pəncərədə aç</span>
+                          </a>
+                        </div>
+                      ) : null}
                     </div>
                   ) : setupMode && !statusLoading ? (
                     <form onSubmit={handleInitialSetup} className="space-y-3.5">
                       <div className="p-3 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-lg text-xs text-blue-900 dark:text-blue-200 space-y-1">
-                        <p className="font-semibold">İlkin Giriş Kodunu Təyin Et</p>
+                        <p className="font-semibold">İlkin Giriş Şifrəsini Təyin Et</p>
                         <p className="text-blue-800 dark:text-blue-300">
-                          İstifadəçi adı:{' '}
+                          Hesab:{' '}
                           <span className="font-mono font-bold">
                             {setupAccount === 'elman' ? 'Elman' : 'Sabir'}
                           </span>{' '}
-                          (
-                          {setupAccount === 'elman'
-                            ? STOREFRONT_OWNER_EMAIL
-                            : OWNER_EMAIL}
-                          ). İlk giriş parolunu bir dəfə təyin edin və ya Secrets bölməsində{' '}
-                          <span className="font-mono">ELMAN_ACCESS_CODE</span> əlavə edin.
+                          ({setupAccount === 'elman' ? STOREFRONT_OWNER_EMAIL : OWNER_EMAIL})
                         </p>
                       </div>
 
@@ -501,7 +622,7 @@ export function AuthScreen({
                           htmlFor="setup-passcode"
                           className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                         >
-                          Yeni giriş kodu
+                          Yeni şifrə
                         </label>
                         <div className="relative">
                           <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -519,7 +640,7 @@ export function AuthScreen({
                           <button
                             type="button"
                             onClick={() => setShowSetupPasscode((v) => !v)}
-                            aria-label={showSetupPasscode ? 'Kodu gizlət' : 'Kodu göstər'}
+                            aria-label={showSetupPasscode ? 'Şifrəni gizlət' : 'Şifrəni göstər'}
                             className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                           >
                             {showSetupPasscode ? (
@@ -536,7 +657,7 @@ export function AuthScreen({
                           htmlFor="setup-confirm"
                           className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                         >
-                          Kodu təkrar daxil edin
+                          Şifrəni təkrar daxil edin
                         </label>
                         <div className="relative">
                           <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -545,7 +666,7 @@ export function AuthScreen({
                             type={showSetupPasscode ? 'text' : 'password'}
                             value={setupConfirm}
                             onChange={(e) => setSetupConfirm(e.target.value)}
-                            placeholder="Kodu təsdiqləyin"
+                            placeholder="Şifrəni təsdiqləyin"
                             autoComplete="new-password"
                             required
                             minLength={6}
@@ -562,7 +683,7 @@ export function AuthScreen({
                         >
                           <LogIn className="w-4 h-4" />
                           <span>
-                            {formBusy ? 'Yadda saxlanılır...' : 'Kodu Yadda Saxla və GİRİŞ Et'}
+                            {formBusy ? 'Yadda saxlanılır...' : 'Yadda Saxla və Daxil Ol'}
                           </span>
                         </button>
                         <button
@@ -573,12 +694,49 @@ export function AuthScreen({
                           }}
                           className="px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                         >
-                          Giriş formuna keç
+                          Giriş formuna qayıt
                         </button>
                       </div>
                     </form>
                   ) : (
                     <form onSubmit={handlePasscodeLogin} className="space-y-3.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          { label: 'Elman', value: 'Elman' },
+                          { label: 'Sabir', value: 'Sabir' },
+                        ].map((preset) => {
+                          const isSelected =
+                            identifier.trim().toLowerCase() === preset.value.toLowerCase();
+                          return (
+                            <button
+                              key={preset.value}
+                              type="button"
+                              onClick={() => {
+                                setIdentifier(preset.value);
+                                setFormError(null);
+                              }}
+                              className={`px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'border-[#165DFF] bg-blue-50 dark:bg-blue-950/50 text-[#165DFF] dark:text-blue-300'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-300'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIdentifier('');
+                            setFormError(null);
+                          }}
+                          className="px-2.5 py-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          Digər istifadəçi
+                        </button>
+                      </div>
+
                       <div className="space-y-1.5">
                         <label
                           htmlFor="login-identifier"
@@ -593,7 +751,7 @@ export function AuthScreen({
                             type="text"
                             value={identifier}
                             onChange={(e) => setIdentifier(e.target.value)}
-                            placeholder="Elman və ya istifadəçi adı"
+                            placeholder="Elman, Sabir və ya istifadəçi adı"
                             autoComplete="username"
                             required
                             className="w-full pl-9 pr-3 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -607,19 +765,27 @@ export function AuthScreen({
                             htmlFor="login-passcode"
                             className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                           >
-                            Parol / Giriş kodu
+                            Parol
                           </label>
-                          {authStatus && !authStatus.elmanConfigured ? (
+                          {authStatus &&
+                          (!authStatus.elmanConfigured || !authStatus.adminConfigured) ? (
                             <button
                               type="button"
                               onClick={() => {
-                                setSetupAccount('elman');
+                                const lower = identifier.trim().toLowerCase();
+                                setSetupAccount(
+                                  lower === 'sabir' ||
+                                    lower === 'admin' ||
+                                    lower === OWNER_EMAIL.toLowerCase()
+                                    ? 'admin'
+                                    : 'elman'
+                                );
                                 setSetupMode(true);
                                 setFormError(null);
                               }}
                               className="text-[11px] font-semibold text-[#165DFF] dark:text-blue-400 hover:underline cursor-pointer"
                             >
-                              Elman üçün ilkin parol təyin et
+                              İlkin parol təyin et
                             </button>
                           ) : null}
                         </div>
@@ -630,7 +796,7 @@ export function AuthScreen({
                             type={showPasscode ? 'text' : 'password'}
                             value={passcode}
                             onChange={(e) => setPasscode(e.target.value)}
-                            placeholder="Parolu daxil edin"
+                            placeholder="Parolunuzu daxil edin"
                             autoComplete="current-password"
                             required
                             className="w-full pl-9 pr-10 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -638,7 +804,7 @@ export function AuthScreen({
                           <button
                             type="button"
                             onClick={() => setShowPasscode((v) => !v)}
-                            aria-label={showPasscode ? 'Kodu gizlət' : 'Kodu göstər'}
+                            aria-label={showPasscode ? 'Parolu gizlət' : 'Parolu göstər'}
                             className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                           >
                             {showPasscode ? (
@@ -656,32 +822,10 @@ export function AuthScreen({
                         className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-bold tracking-wide text-white bg-blue-700 hover:bg-blue-600 shadow-xs disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
                       >
                         <LogIn className="w-4 h-4" />
-                        <span>{formBusy ? 'Yoxlanılır...' : 'GİRİŞ'}</span>
+                        <span>{formBusy ? 'Yoxlanılır...' : 'Daxil Ol'}</span>
                       </button>
                     </form>
                   )}
-
-                  {!serverSession ? (
-                    <>
-                      <div className="relative py-1 flex items-center">
-                        <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                        <span className="shrink mx-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                          və ya
-                        </span>
-                        <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void onSignIn()}
-                        disabled={combinedBusy || !isOnline}
-                        className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#165DFF] hover:bg-white dark:hover:bg-slate-800 disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        <ShieldCheck className="w-4 h-4 text-[#165DFF]" />
-                        <span>{busy ? 'Giriş edilir...' : 'Google hesabı ilə birbaşa GİRİŞ'}</span>
-                      </button>
-                    </>
-                  ) : null}
                 </>
               )}
 
@@ -704,7 +848,7 @@ export function AuthScreen({
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                 <span>Yalnız mağaza rəhbərliyi</span>
                 <span aria-hidden="true">·</span>
-                <span>Şifrələnmiş giriş doğrulaması</span>
+                <span>Şifrələnmiş sessiya</span>
                 <span aria-hidden="true">·</span>
                 <span>Canlı anbar sinxronizasiyası</span>
               </div>
@@ -723,7 +867,7 @@ export function AuthScreen({
                   onError={() => setImageError(true)}
                 />
                 <div
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-transparent to-slate-950/15"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/60 via-slate-950/15 to-transparent"
                   aria-hidden="true"
                 />
               </>

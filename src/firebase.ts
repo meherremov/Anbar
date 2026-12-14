@@ -26,6 +26,16 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export function createGoogleAuthProvider(loginHintEmail?: string): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters(
+    loginHintEmail
+      ? { prompt: 'select_account', login_hint: loginHintEmail }
+      : { prompt: 'select_account' }
+  );
+  return provider;
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -96,13 +106,23 @@ export function formatGoogleSignInError(err: unknown): GoogleSignInErrorDetails 
   const code = codeMatch.toLowerCase();
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
 
+  const isEmbeddedFrame = (() => {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
+
   if (code === 'auth/popup-closed-by-user') {
     return {
       code,
-      message: 'Giriş pəncərəsi bağlandı. Gmail hesabını seçmək üçün yenidən cəhd edin.',
+      message: isEmbeddedFrame
+        ? 'Google giriş pəncərəsi bağlandı. Daxili önizləmə çərçivəsində pəncərə avtomatik bağlanırsa, saytı yeni brauzer pəncərəsində açıb daxil olun.'
+        : 'Giriş pəncərəsi bağlandı. Gmail hesabını seçmək üçün yenidən cəhd edin.',
       isCancelled: true,
       isPopupBlocked: false,
-      suggestNewTab: false,
+      suggestNewTab: isEmbeddedFrame,
     };
   }
 
@@ -217,7 +237,7 @@ export function formatGoogleSignInError(err: unknown): GoogleSignInErrorDetails 
 
 export async function testConnection(): Promise<void> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'storefront_meta', 'main'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');

@@ -37,6 +37,7 @@ interface StoredCustomer {
 }
 
 interface CredentialStore {
+  sessionSigningSecret?: string;
   elman?: StoredCredential;
   admin?: StoredCredential;
   adminUsers?: Record<string, StoredAdminUser>;
@@ -68,10 +69,48 @@ const FIREBASE_PROJECT_ID = 'empyrean-interchange-h6pck';
 const GOOGLE_SECURETOKEN_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
-const SIGNING_KEY =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? crypto.createHash('sha256').update(process.env.SESSION_SECRET.trim()).digest()
-    : crypto.randomBytes(32);
+const SESSION_COOKIE_NAME = 'ofis_anbari_sid';
+
+function resolveSigningKey(): Buffer {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return crypto.createHash('sha256').update(envSecret).digest();
+  }
+  try {
+    if (fs.existsSync(AUTH_STORE_PATH)) {
+      const raw = fs.readFileSync(AUTH_STORE_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as CredentialStore;
+      if (
+        parsed &&
+        typeof parsed.sessionSigningSecret === 'string' &&
+        parsed.sessionSigningSecret.length >= 32
+      ) {
+        return crypto.createHash('sha256').update(parsed.sessionSigningSecret).digest();
+      }
+    }
+  } catch {
+    // Will generate and persist a fresh secret below
+  }
+  const generatedSecret = crypto.randomBytes(32).toString('hex');
+  try {
+    const existing = fs.existsSync(AUTH_STORE_PATH)
+      ? (JSON.parse(fs.readFileSync(AUTH_STORE_PATH, 'utf8')) as CredentialStore)
+      : {};
+    const nextStore: CredentialStore = {
+      ...(existing && typeof existing === 'object' ? existing : {}),
+      sessionSigningSecret: generatedSecret,
+    };
+    fs.writeFileSync(AUTH_STORE_PATH, JSON.stringify(nextStore, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal fallback in read-only environments
+  }
+  return crypto.createHash('sha256').update(generatedSecret).digest();
+}
+
+const SIGNING_KEY = resolveSigningKey();
 
 const revokedTokens = new Map<string, number>();
 const attemptTracker = new Map<string, { count: number; resetAt: number }>();
@@ -448,10 +487,110 @@ function extractBearerToken(req: Request): string | null {
   return match ? match[1].trim() : null;
 }
 
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header || typeof header !== 'string') return {};
+  const result: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key || RESERVED_OBJECT_KEYS.has(key)) continue;
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function extractSessionToken(req: Request): { token: string | null; viaCookie: boolean } {
+  const bearer = extractBearerToken(req);
+  if (bearer) {
+    return { token: bearer, viaCookie: false };
+  }
+  const cookies = parseCookies(req);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (cookieToken && cookieToken.trim().length > 0) {
+    return { token: cookieToken.trim(), viaCookie: true };
+  }
+  return { token: null, viaCookie: false };
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const xfProto = req.headers['x-forwarded-proto'];
+  if (typeof xfProto === 'string') {
+    return xfProto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return Boolean(req.secure);
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSec}`,
+  ];
+  if (isHttpsRequest(req) || IS_PRODUCTION) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+  ];
+  if (isHttpsRequest(req) || IS_PRODUCTION) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+function isSameOriginMutation(req: Request): boolean {
+  const host = (req.get('x-forwarded-host') || req.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!host) return false;
+  const origin = req.get('origin');
+  if (origin) {
+    try {
+      return new URL(origin).host.toLowerCase() === host;
+    } catch {
+      return false;
+    }
+  }
+  const referer = req.get('referer');
+  if (referer) {
+    try {
+      return new URL(referer).host.toLowerCase() === host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function requireAdminManagerSession(req: Request, res: Response): SessionPayload | null {
-  const token = extractBearerToken(req);
+  const { token, viaCookie } = extractSessionToken(req);
   if (!token) {
     res.status(401).json({ error: 'Sessiya tapılmadı.' });
+    return null;
+  }
+  if (viaCookie && req.method !== 'GET' && req.method !== 'HEAD' && !isSameOriginMutation(req)) {
+    res.status(403).json({ error: 'Təhlükəsizlik yoxlaması uğursuz oldu.' });
     return null;
   }
   const payload = verifySessionToken(token);
@@ -549,6 +688,7 @@ async function startServer(): Promise<void> {
       displayName: meta.displayName,
       username: meta.username,
     });
+    setSessionCookie(req, res, token);
     res.status(201).json({
       token,
       user: formatUserResponse(payload),
@@ -599,6 +739,7 @@ async function startServer(): Promise<void> {
         displayName: meta.displayName,
         username: meta.username,
       });
+      setSessionCookie(req, res, token);
       res.json({
         token,
         user: formatUserResponse(payload),
@@ -673,6 +814,7 @@ async function startServer(): Promise<void> {
       displayName,
       phone: phone || undefined,
     });
+    setSessionCookie(req, res, token);
     res.status(201).json({
       token,
       user: formatUserResponse(payload),
@@ -716,6 +858,7 @@ async function startServer(): Promise<void> {
           displayName: meta.displayName,
           username: meta.username,
         });
+        setSessionCookie(req, res, token);
         res.json({
           token,
           user: formatUserResponse(payload),
@@ -762,6 +905,7 @@ async function startServer(): Promise<void> {
             displayName: matchedPanelUser.displayName || matchedPanelUser.username,
             username: matchedPanelUser.username,
           });
+          setSessionCookie(req, res, token);
           res.json({
             token,
             user: formatUserResponse(payload),
@@ -793,6 +937,7 @@ async function startServer(): Promise<void> {
             displayName: meta.displayName,
             username: meta.username,
           });
+          setSessionCookie(req, res, token);
           res.json({
             token,
             user: formatUserResponse(payload),
@@ -825,6 +970,7 @@ async function startServer(): Promise<void> {
         displayName: customer.displayName,
         phone: customer.phone,
       });
+      setSessionCookie(req, res, token);
       res.json({
         token,
         user: formatUserResponse(payload),
@@ -1126,29 +1272,32 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/auth/me', (req: Request, res: Response) => {
-    const token = extractBearerToken(req);
+    const { token } = extractSessionToken(req);
     if (!token) {
       res.status(401).json({ error: 'Sessiya tapılmadı.' });
       return;
     }
     const payload = verifySessionToken(token);
     if (!payload) {
+      clearSessionCookie(req, res);
       res.status(401).json({ error: 'Sessiyanın müddəti bitib və ya etibarsızdır.' });
       return;
     }
     res.json({
+      token,
       user: formatUserResponse(payload),
     });
   });
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
-    const token = extractBearerToken(req);
+    const { token } = extractSessionToken(req);
     if (token) {
       const payload = verifySessionToken(token);
       if (payload) {
         revokedTokens.set(payload.jti, payload.exp);
       }
     }
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 

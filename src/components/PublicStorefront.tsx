@@ -94,6 +94,7 @@ interface PublicStorefrontProps {
     displayName: string;
     email: string;
     phone?: string;
+    isAdminStaff?: boolean;
   } | null;
   onAuthSessionSuccess?: (session: ServerAuthSession) => Promise<void> | void;
   onCustomerGoogleSignIn?: () => Promise<{ ok: boolean; error?: string }>;
@@ -218,6 +219,7 @@ export function PublicStorefront({
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [heroCampaign, setHeroCampaign] = useState<HeroCampaign>('school');
   const [heroImgFailed, setHeroImgFailed] = useState<boolean>(false);
+  const [failedImageKeys, setFailedImageKeys] = useState<Record<string, boolean>>({});
 
   // Smart search & Filters
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -1257,7 +1259,10 @@ export function PublicStorefront({
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
-    if (/^https?:\/\//i.test(target) || target.startsWith('/')) {
+    if (
+      /^https?:\/\//i.test(target) ||
+      (target.startsWith('/') && !target.startsWith('//'))
+    ) {
       window.location.assign(target);
       return;
     }
@@ -1408,23 +1413,33 @@ export function PublicStorefront({
         ? 'Mağazadan təhvilalma'
         : cleanRawAddress;
 
-    const orderItems: PublicOrderItem[] = pricedCartLines.map((entry) => {
-      const unitPrice = Math.round(entry.effectiveUnitPrice * 100) / 100;
-      const quantity = Math.max(1, Math.round(entry.quantity * 100) / 100);
-      return {
-        productId: entry.product.productId || entry.product.id,
-        productName: entry.product.name.slice(0, 160),
-        unit: entry.product.unit.slice(0, 24) || 'ədəd',
-        quantity,
-        unitPrice,
-        lineTotal: Math.round(quantity * unitPrice * 100) / 100,
-      };
-    });
+    const orderItems: PublicOrderItem[] = pricedCartLines
+      .slice(0, PUBLIC_ORDER_LIMITS.MAX_ITEMS)
+      .map((entry) => {
+        const unitPrice = Math.round(entry.effectiveUnitPrice * 100) / 100;
+        const quantity = Math.max(1, Math.round(entry.quantity * 100) / 100);
+        const rawPid = entry.product.productId || entry.product.id || 'item';
+        const safePid =
+          rawPid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'item';
+        return {
+          productId: safePid,
+          productName: entry.product.name.slice(0, 160),
+          unit: entry.product.unit.slice(0, 24) || 'ədəd',
+          quantity,
+          unitPrice,
+          lineTotal: Math.round(quantity * unitPrice * 100) / 100,
+        };
+      });
 
-    const itemCount =
-      Math.round(
-        orderItems.reduce((sum, item) => sum + item.quantity, 0) * 100
-      ) / 100;
+    const itemCount = Math.min(
+      10000,
+      Math.max(
+        1,
+        Math.round(
+          orderItems.reduce((sum, item) => sum + item.quantity, 0) * 100
+        ) / 100
+      )
+    );
 
     const orderId = makeOrderDocId();
     const orderNumber = makeOrderNumber();
@@ -1730,20 +1745,35 @@ export function PublicStorefront({
             </button>
 
             {customerUser ? (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#172554] dark:text-white bg-blue-50/80 dark:bg-slate-900 border border-blue-200 dark:border-slate-700 rounded-md whitespace-nowrap shrink-0">
-                <User className="w-3.5 h-3.5 text-[#172554] dark:text-blue-400 shrink-0" />
-                <span className="max-w-[110px] truncate">{customerUser.displayName}</span>
-                {onCustomerSignOut ? (
+              <div className="inline-flex items-center gap-1 sm:gap-1.5 shrink-0">
+                {customerUser.isAdminStaff ? (
                   <button
                     type="button"
-                    onClick={() => void onCustomerSignOut()}
-                    title="Hesabdan çıx"
-                    aria-label="Hesabdan çıx"
-                    className="ml-0.5 p-0.5 text-slate-500 hover:text-[#E14D2A] dark:text-slate-400 dark:hover:text-red-400 transition-colors cursor-pointer"
+                    onClick={() => navigateAppRoute('panel')}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white bg-[#172554] hover:bg-[#1E3A8A] dark:bg-blue-700 dark:hover:bg-blue-600 rounded-md whitespace-nowrap transition-colors cursor-pointer"
                   >
-                    <LogOut className="w-3.5 h-3.5" />
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Admin Panel</span>
+                    <span className="sm:hidden">Panel</span>
                   </button>
                 ) : null}
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#172554] dark:text-white bg-blue-50/80 dark:bg-slate-900 border border-blue-200 dark:border-slate-700 rounded-md whitespace-nowrap shrink-0">
+                  <User className="w-3.5 h-3.5 text-[#172554] dark:text-blue-400 shrink-0" />
+                  <span className="max-w-[95px] sm:max-w-[115px] truncate">
+                    {customerUser.displayName}
+                  </span>
+                  {onCustomerSignOut ? (
+                    <button
+                      type="button"
+                      onClick={() => void onCustomerSignOut()}
+                      title="Hesabdan çıx"
+                      aria-label="Hesabdan çıx"
+                      className="ml-0.5 p-0.5 text-slate-500 hover:text-[#E14D2A] dark:text-slate-400 dark:hover:text-red-400 transition-colors cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : (
               <button
@@ -1851,7 +1881,8 @@ export function PublicStorefront({
             </span>
             {meta.promoBannerLink ? (
               /^https?:\/\//i.test(meta.promoBannerLink) ||
-              meta.promoBannerLink.startsWith('/') ? (
+              (meta.promoBannerLink.startsWith('/') &&
+                !meta.promoBannerLink.startsWith('//')) ? (
                 <a
                   href={meta.promoBannerLink}
                   target={/^https?:\/\//i.test(meta.promoBannerLink) ? '_blank' : undefined}
@@ -2126,14 +2157,26 @@ export function PublicStorefront({
                 <button
                   type="button"
                   onClick={() => jumpToCategoryPillar('school_bags_art')}
-                  className="relative rounded-xl overflow-hidden border border-blue-100 dark:border-slate-800 bg-white dark:bg-slate-900 group text-left cursor-pointer"
+                  className="relative rounded-xl overflow-hidden border border-blue-100 dark:border-slate-800 bg-[#172554] group text-left cursor-pointer"
                 >
-                  <img
-                    src={STOREFRONT_CATEGORIES[3].image}
-                    alt={STOREFRONT_CATEGORIES[3].title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
+                  {!failedImageKeys['collage_school_bags_art'] ? (
+                    <img
+                      src={STOREFRONT_CATEGORIES[3].image}
+                      alt={STOREFRONT_CATEGORIES[3].title}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setFailedImageKeys((prev) => ({
+                          ...prev,
+                          collage_school_bags_art: true,
+                        }))
+                      }
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-[#172554]">
+                      <Package className="w-7 h-7 text-blue-300/60" />
+                    </div>
+                  )}
                   <div
                     className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#172554]/85 via-[#172554]/20 to-transparent"
                     aria-hidden="true"
@@ -2148,14 +2191,26 @@ export function PublicStorefront({
                 <button
                   type="button"
                   onClick={() => jumpToCategoryPillar('writing_tools')}
-                  className="relative rounded-xl overflow-hidden border border-blue-100 dark:border-slate-800 bg-white dark:bg-slate-900 group text-left cursor-pointer"
+                  className="relative rounded-xl overflow-hidden border border-blue-100 dark:border-slate-800 bg-[#172554] group text-left cursor-pointer"
                 >
-                  <img
-                    src={STOREFRONT_CATEGORIES[0].image}
-                    alt={STOREFRONT_CATEGORIES[0].title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
+                  {!failedImageKeys['collage_writing_tools'] ? (
+                    <img
+                      src={STOREFRONT_CATEGORIES[0].image}
+                      alt={STOREFRONT_CATEGORIES[0].title}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setFailedImageKeys((prev) => ({
+                          ...prev,
+                          collage_writing_tools: true,
+                        }))
+                      }
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-[#172554]">
+                      <Package className="w-7 h-7 text-blue-300/60" />
+                    </div>
+                  )}
                   <div
                     className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#172554]/85 via-[#172554]/20 to-transparent"
                     aria-hidden="true"
@@ -2213,13 +2268,23 @@ export function PublicStorefront({
                       : 'border-slate-200 dark:border-slate-800 hover:border-[#E14D2A]/60 hover:bg-slate-50/70 dark:hover:bg-slate-900/60'
                   }`}
                 >
-                  <div className="relative w-11 h-11 rounded-md bg-[#F8FAFC] dark:bg-slate-900 overflow-hidden border border-slate-100 dark:border-slate-800 shrink-0">
-                    <img
-                      src={cat.image}
-                      alt={cat.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                    />
+                  <div className="relative w-11 h-11 rounded-md bg-[#F8FAFC] dark:bg-slate-900 overflow-hidden border border-slate-100 dark:border-slate-800 shrink-0 flex items-center justify-center">
+                    {!failedImageKeys[`cat_${cat.id}`] ? (
+                      <img
+                        src={cat.image}
+                        alt={cat.title}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedImageKeys((prev) => ({
+                            ...prev,
+                            [`cat_${cat.id}`]: true,
+                          }))
+                        }
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                      />
+                    ) : (
+                      <Package className="w-4 h-4 text-slate-400" />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums leading-none">
@@ -2471,16 +2536,16 @@ export function PublicStorefront({
                 <input
                   type="range"
                   min={1}
-                  max={catalogMaxPrice}
+                  max={Math.max(2, catalogMaxPrice)}
                   step={1}
-                  value={effectiveMaxPrice}
+                  value={Math.min(Math.max(2, catalogMaxPrice), effectiveMaxPrice)}
                   onChange={(e) => setMaxPriceFilter(Number(e.target.value))}
                   aria-label="Maksimum qiymət aralığı"
                   className="w-full accent-[#165DFF] cursor-pointer"
                 />
                 <div className="flex items-center justify-between text-xs tabular-nums text-slate-400">
                   <span>1 ₼</span>
-                  <span>{catalogMaxPrice} ₼</span>
+                  <span>{Math.max(2, catalogMaxPrice)} ₼</span>
                 </div>
               </div>
 
@@ -3224,7 +3289,7 @@ export function PublicStorefront({
                           imgClassName="w-32 h-32"
                         />
                       )
-                    ) : pdpActiveImageIdx === 1 ? (
+                    ) : pdpActiveImageIdx === 1 && !failedImageKeys[`pdp_cat_${pdpProduct.id}`] ? (
                       <img
                         src={getStorefrontCategoryImage(
                           pdpProduct.category,
@@ -3233,7 +3298,21 @@ export function PublicStorefront({
                         )}
                         alt={pdpProduct.name}
                         referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedImageKeys((prev) => ({
+                            ...prev,
+                            [`pdp_cat_${pdpProduct.id}`]: true,
+                          }))
+                        }
                         className="w-full h-full object-cover"
+                      />
+                    ) : pdpActiveImageIdx === 1 ? (
+                      <ProductThumb
+                        name={pdpProduct.name}
+                        category={pdpProduct.category}
+                        icon={pdpProduct.icon}
+                        sizeClassName="w-40 h-40 border-0 bg-transparent shadow-none"
+                        imgClassName="w-32 h-32"
                       />
                     ) : (
                       <div className="p-6 text-center space-y-2">
