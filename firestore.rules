@@ -37,7 +37,10 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && ('email' in request.auth.token)
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'sabirismayil01@gmail.com';
+        && (
+          request.auth.token.email.lower() == 'sabirismayil01@gmail.com'
+          || request.auth.token.email.lower() == 'elman.axundov.2021@gmail.com'
+        );
     }
 
     function isStorefrontOwner() {
@@ -938,7 +941,10 @@ service cloud.firestore {
         && !('returnReason' in incoming())
         && !('returnedAt' in incoming())
         && exists(/databases/$(database)/documents/products/$(incoming().productId))
-        && get(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == request.auth.uid
+        && (
+          get(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == request.auth.uid
+          || isAdmin()
+        )
         && (
           !('purchasePrice' in incoming())
           || incoming().purchasePrice <= 0
@@ -954,7 +960,7 @@ service cloud.firestore {
       allow update: if isAuthorizedStoreUser()
         && isValidId(saleId)
         && isValidSale(incoming())
-        && existing().ownerId == request.auth.uid
+        && (existing().ownerId == request.auth.uid || isAdmin())
         && incoming().ownerId == existing().ownerId
         && incoming().soldAt == existing().soldAt
         && request.time <= existing().soldAt + duration.value(14, 'd')
@@ -982,7 +988,10 @@ service cloud.firestore {
         && (
           !exists(/databases/$(database)/documents/products/$(existing().productId))
           || (
-            get(/databases/$(database)/documents/products/$(existing().productId)).data.ownerId == request.auth.uid
+            (
+              get(/databases/$(database)/documents/products/$(existing().productId)).data.ownerId == request.auth.uid
+              || isAdmin()
+            )
             && getAfter(/databases/$(database)/documents/products/$(existing().productId)).data.updatedAt == request.time
             && getAfter(/databases/$(database)/documents/products/$(existing().productId)).data.quantity >= get(/databases/$(database)/documents/products/$(existing().productId)).data.quantity
           )
@@ -990,7 +999,7 @@ service cloud.firestore {
 
       allow delete: if isAuthorizedStoreUser()
         && isValidId(saleId)
-        && existing().ownerId == request.auth.uid;
+        && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
     // --- Collection: /store_settings/{userId} (Strictly isolated per user) ---
@@ -1148,19 +1157,23 @@ service cloud.firestore {
 
       allow delete: if isAuthorizedStoreUser()
         && isValidId(stocktakeId)
-        && existing().ownerId == request.auth.uid;
+        && (existing().ownerId == request.auth.uid || isAdmin());
 
       match /items/{itemId} {
         allow get: if isAuthorizedStoreUser()
           && isValidId(stocktakeId)
           && isValidId(itemId)
-          && existing().ownerId == request.auth.uid
-          && isStocktakeOwner(stocktakeId);
+          && (
+            (existing().ownerId == request.auth.uid && isStocktakeOwner(stocktakeId))
+            || isAdmin()
+          );
 
         allow list: if isAuthorizedStoreUser()
           && isValidId(stocktakeId)
-          && existing().ownerId == request.auth.uid
-          && isStocktakeOwner(stocktakeId);
+          && (
+            (existing().ownerId == request.auth.uid && isStocktakeOwner(stocktakeId))
+            || isAdmin()
+          );
 
         allow create: if isAuthorizedStoreUser()
           && isValidId(stocktakeId)
@@ -1177,10 +1190,11 @@ service cloud.firestore {
         allow delete: if isAuthorizedStoreUser()
           && isValidId(stocktakeId)
           && isValidId(itemId)
-          && existing().ownerId == request.auth.uid
+          && (existing().ownerId == request.auth.uid || isAdmin())
           && (
             !exists(/databases/$(database)/documents/stocktakes/$(stocktakeId))
             || get(/databases/$(database)/documents/stocktakes/$(stocktakeId)).data.ownerId == request.auth.uid
+            || isAdmin()
           );
       }
     }
@@ -1227,7 +1241,8 @@ service cloud.firestore {
           || (
             isAdmin()
             && (
-              (
+              incoming().ownerId == existing().ownerId
+              || (
                 exists(/databases/$(database)/documents/storefront_meta/main)
                 && incoming().ownerId == get(/databases/$(database)/documents/storefront_meta/main).data.ownerId
               )

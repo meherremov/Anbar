@@ -23,7 +23,6 @@ import {
   ImagePlus,
   Lock,
   LogOut,
-  Megaphone,
   Menu,
   Minus,
   Moon,
@@ -34,6 +33,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   ShoppingBag,
   ShoppingCart,
   Snowflake,
@@ -50,7 +50,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
 } from 'react';
 import {
   DEFAULT_CATEGORIES,
@@ -89,7 +88,6 @@ import type { AppTheme } from '../utils/theme';
 import { AdminAnalyticsView } from './AdminAnalyticsView';
 import type { ServerAuthSession } from './AuthScreen';
 import { AuthorizedUsersPanel } from './AuthorizedUsersPanel';
-import { CampaignsModule } from './CampaignsModule';
 import { CategoriesBrandsModule } from './CategoriesBrandsModule';
 import { CategoryValueChart } from './CategoryValueChart';
 import { CustomersModule } from './CustomersModule';
@@ -181,6 +179,8 @@ interface InventoryDashboardProps {
   onRequestDeleteAuthorizedUser: (authUser: AuthorizedUser) => void;
   serverAuthSession?: ServerAuthSession | null;
   onEnsureServerSession?: () => Promise<ServerAuthSession | null>;
+  cloudSyncConnected?: boolean;
+  onConnectGoogleCloud?: () => void;
   publicProducts: PublicProduct[];
   publicOrders: PublicOrder[];
   promoCodes: PromoCodeRecord[];
@@ -303,12 +303,12 @@ function LiveClockBadge() {
 
   return (
     <>
-      <div className="hidden md:flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
+      <div className="hidden 2xl:flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
         <Calendar className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
         <span>{formatLiveDate(now)}</span>
       </div>
 
-      <div className="hidden sm:flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
+      <div className="hidden xl:flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
         <Clock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
         <span>{formatLiveTime(now)}</span>
       </div>
@@ -388,9 +388,10 @@ export function InventoryDashboard({
   onRequestDeleteAuthorizedUser,
   serverAuthSession,
   onEnsureServerSession,
+  cloudSyncConnected = true,
+  onConnectGoogleCloud,
   publicProducts,
   publicOrders,
-  promoCodes,
   storefrontMeta,
   storefrontCatalogProducts,
   isStorefrontCatalogOwner,
@@ -409,10 +410,6 @@ export function InventoryDashboard({
   onUpdateCategorySubCategories,
   onSaveStorefrontCategoriesOrder,
   onSaveManagedBrands,
-  onSavePromoCode,
-  onTogglePromoCodeActive,
-  onDeletePromoCode,
-  onSavePromoBanner,
   onSaveUserNotice,
   onToggleNewYearTheme,
   onUpdatePublicOrderStatus,
@@ -422,7 +419,6 @@ export function InventoryDashboard({
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('updated_desc');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [headerQuickSearch, setHeaderQuickSearch] = useState<string>('');
   const [searchField, setSearchField] = useState<'all' | 'name' | 'barcode'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [newYearToggleBusy, setNewYearToggleBusy] = useState<boolean>(false);
@@ -461,7 +457,6 @@ export function InventoryDashboard({
   const shouldReduceMotion = useReducedMotion();
   const lastExternalSearchSeqRef = useRef<number>(externalSearch?.seq ?? 0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const headerSearchInputRef = useRef<HTMLInputElement | null>(null);
   const profileDropdownRef = useRef<HTMLDivElement | null>(null);
   const notificationsDropdownRef = useRef<HTMLDivElement | null>(null);
 
@@ -544,14 +539,8 @@ export function InventoryDashboard({
           return;
         }
         e.preventDefault();
-        if (
-          activeView === 'inventory' ||
-          activeView === 'low_stock' ||
-          activeView === 'search'
-        ) {
+        if (activeView === 'inventory' || activeView === 'low_stock') {
           searchInputRef.current?.focus();
-        } else {
-          headerSearchInputRef.current?.focus();
         }
       }
     };
@@ -559,19 +548,12 @@ export function InventoryDashboard({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeView, hasBlockingModal]);
 
-  // Focus search input when switching to Məhsul Axtarışı
-  useEffect(() => {
-    if (activeView === 'search') {
-      window.setTimeout(() => searchInputRef.current?.focus(), 60);
-    }
-  }, [activeView]);
-
   useEffect(() => {
     if (!externalSearch || externalSearch.seq === lastExternalSearchSeqRef.current) {
       return;
     }
     lastExternalSearchSeqRef.current = externalSearch.seq;
-    onChangeActiveView('search');
+    onChangeActiveView('inventory');
     setSelectedCategory('all');
     setStockFilter('all');
     setSearchField('all');
@@ -763,15 +745,6 @@ export function InventoryDashboard({
     return result;
   }, [catalogProducts, activeView, selectedCategory, stockFilter, searchQuery, searchField, sortBy]);
 
-  const handleHeaderQuickSearchSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    setSearchField('all');
-    setSearchQuery(headerQuickSearch);
-    setSelectedCategory('all');
-    setStockFilter('all');
-    onChangeActiveView('inventory');
-  };
-
   const toggleProductSelection = (productId: string) => {
     setSelectedProductIds((prev) =>
       prev.includes(productId)
@@ -894,7 +867,7 @@ export function InventoryDashboard({
   const handleNavSelect = (view: ActiveView, category = 'all') => {
     onChangeActiveView(view);
     setSelectedCategory(category);
-    if (view === 'inventory' || view === 'low_stock' || view === 'search') {
+    if (view === 'inventory' || view === 'low_stock') {
       setWarehouseOpen(true);
     }
     if (view === 'sales') {
@@ -920,8 +893,7 @@ export function InventoryDashboard({
 
   const isWarehouseActive =
     activeView === 'inventory' ||
-    activeView === 'low_stock' ||
-    activeView === 'search';
+    activeView === 'low_stock';
 
   const headerMeta = useMemo(() => {
     switch (activeView) {
@@ -929,73 +901,51 @@ export function InventoryDashboard({
         return {
           title: 'Barkodla Satış (POS)',
           subtitle: 'Məhsulu barkodla oxudun və ya əl ilə əlavə edin',
-          Icon: Barcode,
         };
       case 'home':
         return {
           title: 'İdarəetmə Paneli (Analitika)',
           subtitle: 'Real vaxt satış dövriyyəsi, B2C/B2B göstəriciləri və stok xəbərdarlıqları',
-          Icon: Home,
-        };
-      case 'search':
-        return {
-          title: 'Məhsul Axtarışı',
-          subtitle: 'Məhsul adı, SKU və ya barkod üzrə sürətli axtarış və redaktə',
-          Icon: Search,
         };
       case 'inventory':
         return {
           title: selectedCategory === 'all' ? 'Məhsulların İdarə Edilməsi' : selectedCategory,
           subtitle: 'Kataloq, qiymət, şəkil redaktəsi, kütləvi yeniləmə və stok nəzarəti',
-          Icon: Package,
         };
       case 'low_stock':
         return {
           title: 'Kritik və Bitən Stok',
           subtitle: 'Anbarda 5 ədəddən az qalan və tədarük tələb edən məhsullar',
-          Icon: AlertCircle,
         };
       case 'orders':
         return {
           title: 'Sifarişlərin İdarə Edilməsi',
           subtitle: 'B2C pərakəndə və B2B korporativ sifarişlər, avtomatik stok və qaimə çapı',
-          Icon: ShoppingBag,
         };
       case 'customers':
         return {
           title: 'Müştəri Bazası (CRM)',
           subtitle: 'Pərakəndə və Korporativ (VÖEN) müştəri tarixçəsi, dövriyyə və sürətli əlaqə',
-          Icon: Users,
         };
       case 'categories':
         return {
           title: 'Kateqoriya və Brend İdarəetməsi',
           subtitle: 'Kateqoriya, alt-kateqoriya sıralaması və brend kataloqu',
-          Icon: FolderTree,
-        };
-      case 'campaigns':
-        return {
-          title: 'Kampaniyalar və Promo-kodlar',
-          subtitle: 'Canlı endirim kuponları və ana səhifə elan bannerinin idarəsi',
-          Icon: Megaphone,
         };
       case 'user_notice':
         return {
           title: 'İstifadəçi Bildirişi',
           subtitle: 'Sayta ilk girişdə açılan Yeni İl təbriki və kampaniya bildirişi',
-          Icon: BellRing,
         };
       case 'stocktake':
         return {
           title: 'Anbar Sayımı',
           subtitle: 'Barkodla fiziki sayım, kəsir və artıq məhsulların hesablanması',
-          Icon: ClipboardCheck,
         };
       case 'sales':
         return {
           title: 'Günlük Satışlar və Mənfəət',
           subtitle: 'Günlük satış siyahısı, maya dəyəri və xalis gəlir hesablaması',
-          Icon: BarChart3,
         };
       case 'debts':
         return {
@@ -1004,30 +954,24 @@ export function InventoryDashboard({
               ? 'Borclular (Alacaqlar)'
               : 'Şirkətlərə Borcum',
           subtitle: 'Müştəri borcları (alacaqlar) və şirkətlərə olan ödəniş öhdəlikləri',
-          Icon: Wallet,
         };
       case 'storefront':
         return {
           title: 'Mağaza Ayarları və Vitrin (/sayt)',
           subtitle: 'Çatdırılma tarifləri, əlaqə məlumatları və sayt vitrini ayarları',
-          Icon: Globe,
         };
       case 'users':
         return {
           title: 'İstifadəçilər',
           subtitle: 'Mağaza sisteminə giriş icazəsi olan hesablar',
-          Icon: Users,
         };
       case 'settings':
         return {
           title: 'Sistem və Çek Parametrləri',
           subtitle: 'Çek başlığı, Zyklen Z-604 printer və PIN kilid tənzimləmələri',
-          Icon: Settings,
         };
     }
   }, [activeView, selectedCategory, debtDirection]);
-
-  const HeaderIcon = headerMeta.Icon;
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-[#13233F] text-white select-none">
@@ -1141,18 +1085,6 @@ export function InventoryDashboard({
                   {metrics.lowOrOutCount}
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => handleNavSelect('search', 'all')}
-                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  activeView === 'search'
-                    ? 'bg-white/15 text-white'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <span className="truncate">Məhsul Axtarışı</span>
-                <Search className="w-3 h-3 opacity-70" />
-              </button>
             </div>
           ) : null}
         </div>
@@ -1208,26 +1140,6 @@ export function InventoryDashboard({
           <span className="font-mono tabular-nums text-xs opacity-75">
             {allCategoryNames.length}
           </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleNavSelect('campaigns')}
-          className={`w-full flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
-            activeView === 'campaigns'
-              ? 'bg-[#1D72F3] text-white shadow-sm'
-              : 'text-slate-200 hover:bg-white/10 hover:text-white'
-          }`}
-        >
-          <span className="flex items-center gap-3 truncate">
-            <Megaphone className="w-4 h-4 shrink-0" />
-            <span className="truncate">Kampaniyalar və Promo</span>
-          </span>
-          {promoCodes.filter((p) => p.active).length > 0 ? (
-            <span className="font-mono tabular-nums text-xs opacity-75">
-              {promoCodes.filter((p) => p.active).length}
-            </span>
-          ) : null}
         </button>
 
         <button
@@ -1487,7 +1399,6 @@ export function InventoryDashboard({
   );
 
   const showInventoryList =
-    activeView === 'search' ||
     activeView === 'inventory' ||
     activeView === 'low_stock';
 
@@ -1512,7 +1423,7 @@ export function InventoryDashboard({
 
       {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar matching mockup */}
+        {/* Top Bar */}
         <header className="sticky top-0 z-20 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-7 py-3 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -1523,10 +1434,6 @@ export function InventoryDashboard({
             >
               <Menu className="w-5 h-5" />
             </button>
-
-            <span className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-[#13233F] dark:text-blue-400 hidden sm:inline-flex items-center justify-center shrink-0">
-              <HeaderIcon className="w-6 h-6" />
-            </span>
 
             <div className="min-w-0">
               <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
@@ -1544,28 +1451,8 @@ export function InventoryDashboard({
             </div>
           </div>
 
-          {/* Right: Global Search, Notifications, Theme, Storefront link, Lock Screen, Clock, Profile */}
+          {/* Right: Notifications, Theme, Storefront link, Lock Screen, Clock, Profile */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <form
-              onSubmit={handleHeaderQuickSearchSubmit}
-              className="hidden md:flex items-center relative w-44 lg:w-56"
-            >
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
-              <input
-                ref={headerSearchInputRef}
-                type="text"
-                value={headerQuickSearch}
-                onChange={(e) => setHeaderQuickSearch(e.target.value)}
-                placeholder="Məhsul / SKU axtar..."
-                className="w-full pl-8 pr-7 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1976F3]"
-              />
-              {!headerQuickSearch ? (
-                <kbd className="hidden lg:inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-mono text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded absolute right-2 pointer-events-none">
-                  /
-                </kbd>
-              ) : null}
-            </form>
-
             <button
               type="button"
               onClick={onToggleTheme}
@@ -1844,6 +1731,30 @@ export function InventoryDashboard({
 
         {/* Workspace Main Body */}
         <main className="flex-1 px-4 sm:px-6 lg:px-7 py-5 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto space-y-5">
+          {!cloudSyncConnected && onConnectGoogleCloud ? (
+            <div className="p-3.5 bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-xl flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-amber-950 dark:text-amber-100">
+                <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold">Şifrə sessiyası aktivdir</span>
+                  <span className="text-amber-900 dark:text-amber-200">
+                    {' '}
+                    — Canlı bulud anbarı və sifariş sinxronizasiyası üçün icazəli Google
+                    hesabını qoşun.
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onConnectGoogleCloud}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#172554] hover:bg-[#1E3A8A] dark:bg-blue-700 dark:hover:bg-blue-600 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Google ilə Qoş</span>
+              </button>
+            </div>
+          ) : null}
+
           {activeView === 'pos' ? (
             <PosWorkspace
               products={products}
@@ -1985,16 +1896,6 @@ export function InventoryDashboard({
               onUpdateCategorySubCategories={onUpdateCategorySubCategories}
               onSaveStorefrontCategoriesOrder={onSaveStorefrontCategoriesOrder}
               onSaveManagedBrands={onSaveManagedBrands}
-            />
-          ) : activeView === 'campaigns' ? (
-            <CampaignsModule
-              promoCodes={promoCodes}
-              storefrontMeta={storefrontMeta}
-              categories={allCategoryNames}
-              onSavePromoCode={onSavePromoCode}
-              onTogglePromoCodeActive={onTogglePromoCodeActive}
-              onDeletePromoCode={onDeletePromoCode}
-              onSavePromoBanner={onSavePromoBanner}
             />
           ) : activeView === 'user_notice' ? (
             <UserNoticeModule

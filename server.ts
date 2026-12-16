@@ -522,7 +522,11 @@ function extractSessionToken(req: Request): { token: string | null; viaCookie: b
 function isHttpsRequest(req: Request): boolean {
   const xfProto = req.headers['x-forwarded-proto'];
   if (typeof xfProto === 'string') {
-    return xfProto.split(',')[0].trim().toLowerCase() === 'https';
+    if (xfProto.split(',')[0].trim().toLowerCase() === 'https') return true;
+  }
+  const origin = req.headers.origin || req.headers.referer;
+  if (typeof origin === 'string' && origin.toLowerCase().startsWith('https://')) {
+    return true;
   }
   return Boolean(req.secure);
 }

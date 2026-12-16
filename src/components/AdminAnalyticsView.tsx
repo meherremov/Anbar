@@ -13,7 +13,6 @@ import {
   TrendingUp,
   UserCheck,
   Users,
-  Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -448,20 +447,7 @@ export function AdminAnalyticsView({
               {syncBusy ? 'Sinxronlaşır...' : 'Saytı Yenilə'}
             </span>
           </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => onNavigate('campaigns')}
-            className="flex items-center gap-2.5 p-3 rounded-xl bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-800 hover:border-blue-500 text-left transition-colors cursor-pointer"
-          >
-            <span className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 inline-flex items-center justify-center shrink-0">
-              <Wallet className="w-4 h-4" />
-            </span>
-            <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-tight">
-              Kampaniyalar
-            </span>
-          </button>
-        )}
+        ) : null}
       </div>
 
       {/* 4 KPI Cards */}

@@ -946,7 +946,6 @@ export type SortOption = 'updated_desc' | 'name_asc' | 'qty_asc' | 'price_desc';
 export type ActiveView =
   | 'pos'
   | 'home'
-  | 'search'
   | 'inventory'
   | 'low_stock'
   | 'categories'
@@ -955,7 +954,6 @@ export type ActiveView =
   | 'debts'
   | 'orders'
   | 'customers'
-  | 'campaigns'
   | 'user_notice'
   | 'storefront'
   | 'users'
