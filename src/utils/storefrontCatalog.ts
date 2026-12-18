@@ -1,4 +1,5 @@
 import heroCorporateOfficeImg from '../assets/images/hero_corporate_office_1796766961463.jpg';
+import heroCreativeArtImg from '../assets/images/hero_creative_art_notebooks_1797580598188.jpg';
 import heroSchoolSeasonImg from '../assets/images/hero_storefront_stationery_1796757972030.jpg';
 import catOfficeArchivingImg from '../assets/images/cat_office_archiving_1796766961971.jpg';
 import catOfficeTechImg from '../assets/images/cat_office_tech_1796766962883.jpg';
@@ -10,6 +11,7 @@ import type { PublicProduct, StationeryIconId, UsageScope } from '../types/inven
 export const STOREFRONT_HERO_IMAGES = {
   school: heroSchoolSeasonImg,
   corporate: heroCorporateOfficeImg,
+  creative: heroCreativeArtImg,
 } as const;
 
 export type StorefrontCategoryId =

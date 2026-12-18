@@ -2,30 +2,30 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Inter", "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
-  --font-sans: "Inter", "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --font-display: "Outfit", "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-catalog-arial: Arial, "Arimo", "Noto Sans", Helvetica, sans-serif;
+  --font-catalog-arial: "Plus Jakarta Sans", "Noto Sans", Arial, Helvetica, sans-serif;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #f6f7f9;
-    color: #0d1b2a;
+    background-color: #f6f8fc;
+    color: #0b132b;
     color-scheme: light;
     scroll-behavior: smooth;
   }
 
   html.dark {
-    background-color: #080e1a;
+    background-color: #070b14;
     color: #f1f5f9;
     color-scheme: dark;
   }
 
   .font-display {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
   }
 
   .font-catalog-arial {
@@ -34,6 +34,21 @@
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  .bg-atelier-dots {
+    background-image: radial-gradient(rgba(15, 23, 42, 0.085) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+
+  .dark .bg-atelier-dots {
+    background-image: radial-gradient(rgba(148, 163, 184, 0.1) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+
+  .bg-atelier-dots-dark {
+    background-image: radial-gradient(rgba(191, 219, 254, 0.14) 1px, transparent 1px);
+    background-size: 22px 22px;
   }
 
   button,

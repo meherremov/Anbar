@@ -40,13 +40,13 @@ export function StorefrontBrandLogo({
         {/* Architectural Notebook Frame with Cut Top-Right Corner */}
         <path
           d="M9 2H28L38 12V31C38 34.866 34.866 38 31 38H9C5.13401 38 2 34.866 2 31V9C2 5.13401 5.13401 2 9 2Z"
-          className="fill-[#172554] dark:fill-[#1E3A8A]"
+          className="fill-[#0B132B] dark:fill-[#1D4ED8]"
         />
 
         {/* Folded Page Dog-Ear Accent */}
         <path
           d="M28 2V9C28 10.6569 29.3431 12 31 12H38L28 2Z"
-          className="fill-[#E14D2A]"
+          className="fill-[#2563EB] dark:fill-[#60A5FA]"
         />
 
         {/* Refined New Year Golden-Icy 6-Point Snowflake Crest */}
@@ -67,7 +67,7 @@ export function StorefrontBrandLogo({
           <g className="transition-transform duration-150 ease-out group-hover:translate-y-0.5">
             <path
               d="M20 7.2L23.8 13L20 18.2L16.2 13L20 7.2Z"
-              className="fill-[#E14D2A]"
+              className="fill-[#38BDF8]"
             />
             <circle cx="20" cy="12.6" r="1.15" fill="white" />
             <path
@@ -127,7 +127,7 @@ export function StorefrontBrandLogo({
       >
         <span className="inline-flex items-start gap-1">
           <span
-            className={`font-display font-extrabold tracking-[-0.03em] leading-none text-[#172554] dark:text-white ${
+            className={`font-display font-extrabold tracking-[-0.03em] leading-none text-[#0B132B] dark:text-white ${
               isHeader ? 'text-[19px] sm:text-[22px]' : 'text-lg'
             }`}
           >
@@ -138,7 +138,7 @@ export function StorefrontBrandLogo({
               viewBox="0 0 16 16"
               fill="none"
               aria-hidden="true"
-              className="w-3 h-3 -mt-0.5 shrink-0 text-[#60A5FA] dark:text-amber-300"
+              className="w-3 h-3 -mt-0.5 shrink-0 text-[#38BDF8] dark:text-amber-300"
             >
               <path
                 d="M8 1.5V14.5M2.37 4.75L13.63 11.25M13.63 4.75L2.37 11.25"
@@ -158,12 +158,12 @@ export function StorefrontBrandLogo({
             isHeader ? 'animate-brand-ink' : ''
           }`}
         >
-          <span className="absolute inset-y-0 left-0 w-6 rounded-full bg-[#E14D2A]" />
+          <span className="absolute inset-y-0 left-0 w-6 rounded-full bg-[#2563EB] dark:bg-[#38BDF8]" />
           <span
             className={`absolute inset-y-0 left-6 right-0 origin-left scale-x-50 transition-transform duration-200 ease-out group-hover:scale-x-100 ${
               showFestive
-                ? 'bg-gradient-to-r from-[#172554] via-[#38BDF8] to-[#F59E0B] dark:from-blue-400 dark:via-sky-300 dark:to-amber-300'
-                : 'bg-[#172554] dark:bg-blue-400'
+                ? 'bg-gradient-to-r from-[#0B132B] via-[#38BDF8] to-[#F59E0B] dark:from-blue-400 dark:via-sky-300 dark:to-amber-300'
+                : 'bg-[#0B132B] dark:bg-blue-400'
             }`}
           />
         </span>
