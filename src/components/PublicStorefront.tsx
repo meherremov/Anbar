@@ -136,7 +136,7 @@ type CheckoutStep = 'cart' | 'checkout';
 const CART_STORAGE_KEY = 'mektebli_sayt_cart_v2';
 const WISHLIST_STORAGE_KEY = 'mektebli_sayt_wishlist_v1';
 const USER_NOTICE_SEEN_KEY = 'mektebli_sayt_user_notice_seen_rev';
-const HOME_PRODUCT_PREVIEW_COUNT = 6;
+const HOME_PRODUCT_PREVIEW_COUNT = 12;
 const CATALOG_LOAD_STEP = 12;
 
 function makeOrderDocId(): string {
