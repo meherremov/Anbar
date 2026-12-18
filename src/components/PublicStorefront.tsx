@@ -2816,8 +2816,8 @@ export function PublicStorefront({
                   ) : null}
                 </div>
 
-                {/* Price Range Slider */}
-                <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-4">
+                {/* Price Range Slider + Quick Presets */}
+                <div className="space-y-2.5 border-t border-slate-100 dark:border-slate-800 pt-4">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Maksimum qiymət
@@ -2839,6 +2839,34 @@ export function PublicStorefront({
                   <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
                     <span>1 ₼</span>
                     <span>{Math.max(2, catalogMaxPrice)} ₼</span>
+                  </div>
+                  <div
+                    className="grid grid-cols-4 gap-1.5 pt-0.5"
+                    role="group"
+                    aria-label="Sürətli maksimum qiymət seçimi"
+                  >
+                    {[1, 2, 3, 5, 10, 15, 20, 30].map((preset) => {
+                      const isActive = effectiveMaxPrice === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setMaxPriceFilter(
+                              isActive ? catalogMaxPrice : Math.min(preset, catalogMaxPrice)
+                            )
+                          }
+                          aria-pressed={isActive}
+                          className={`py-1.5 px-1 rounded-lg border text-[11px] font-mono font-semibold tabular-nums whitespace-nowrap transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-2xs'
+                              : 'bg-[#F8FAFC] dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-[#0B132B] dark:text-slate-200 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:border-blue-400 dark:hover:text-blue-300'
+                          }`}
+                        >
+                          {preset} ₼
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
